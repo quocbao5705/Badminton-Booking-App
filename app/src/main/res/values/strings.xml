@@ -1,3 +1,40 @@
 <resources>
-    <string name="app_name">BadmintonBookingApp</string>
+    <string name="app_name">BadmiSpot</string>
+    <string name="app_tagline">Đặt sân cầu lông, tìm bạn chơi, một chạm.</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_home">Trang chủ</string>
+    <string name="nav_bookings">Lịch hẹn</string>
+    <string name="nav_matches">Ghép trận</string>
+    <string name="nav_shop">Cửa hàng</string>
+    <string name="nav_profile">Cá nhân</string>
+
+    <!-- Auth & Account -->
+    <string name="auth_login">Đăng nhập</string>
+    <string name="auth_register">Đăng ký</string>
+    <string name="auth_logout">Đăng xuất tài khoản</string>
+    <string name="auth_otp_title">Xác nhận mã OTP</string>
+    <string name="auth_forgot_password">Quên mật khẩu?</string>
+
+    <!-- Booking & Payment -->
+    <string name="booking_title">Lịch hẹn ra sân</string>
+    <string name="booking_select_slot">Chọn giờ đặt sân</string>
+    <string name="booking_summary">Xác nhận đặt sân</string>
+    <string name="booking_status_upcoming">Sắp tới</string>
+    <string name="booking_status_completed">Đã hoàn thành</string>
+    <string name="booking_status_canceled">Đã hủy</string>
+    <string name="payment_method_title">Phương thức thanh toán</string>
+    <string name="payment_cod_shop">Thanh toán khi nhận hàng (COD)</string>
+    <string name="payment_cash_counter">Thanh toán tại quầy lễ tân sân</string>
+
+    <!-- Community & Shop -->
+    <string name="match_title">Ghép trận &amp; Giao lưu</string>
+    <string name="match_create">Tạo kèo mới</string>
+    <string name="shop_title">BadmiStore</string>
+    <string name="shop_subtitle">Dụng cụ &amp; phụ kiện chính hãng</string>
+    <string name="cart_title">Giỏ hàng của bạn</string>
+
+    <!-- Manager & Offline -->
+    <string name="manager_portal_title">Quản lý Sân &amp; Check-in</string>
+    <string name="offline_banner_text">Đang ngoại tuyến • Hiển thị dữ liệu đã lưu trên thiết bị</string>
 </resources>

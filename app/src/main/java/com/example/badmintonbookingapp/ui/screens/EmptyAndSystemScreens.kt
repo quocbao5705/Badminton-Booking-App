@@ -1,7 +1,6 @@
 package com.example.badmintonbookingapp.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
+import com.example.badmintonbookingapp.util.rememberIsNetworkAvailable
 
 @Composable
 fun EmptyScheduleScreen(onActionClick: () -> Unit) {
@@ -59,11 +59,17 @@ fun EmptyCartScreen(onActionClick: () -> Unit) {
 
 @Composable
 fun NoInternetScreen(onRetry: () -> Unit) {
+    val isOnline by rememberIsNetworkAvailable()
+
     EmptyStateTemplate(
-        icon = Icons.Outlined.WifiOff,
-        title = "Không có kết nối mạng",
-        description = "Vui lòng kiểm tra lại Wifi hoặc dữ liệu di động (4G/5G) của bạn.",
-        buttonText = "Thử lại kết nối",
+        icon = if (isOnline) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
+        title = if (isOnline) "Đã khôi phục kết nối mạng!" else "Thiết bị đang ngoại tuyến",
+        description = if (isOnline) {
+            "Trạng thái ConnectivityManager: Đã trực tuyến (Online). Bạn có thể tiếp tục sử dụng đầy đủ tính năng."
+        } else {
+            "Trạng thái ConnectivityManager: Không có Internet. Nhờ kiến trúc Offline-First SQLite, bạn vẫn có thể đặt sân và xem vé bình thường!"
+        },
+        buttonText = if (isOnline) "Quay lại Trang chủ" else "Tiếp tục ở chế độ Offline",
         onButtonClick = onRetry
     )
 }
@@ -128,9 +134,6 @@ fun EmptyStateTemplate(
     }
 }
 
-/**
- * Bảng tổng hợp UI · BadmiSpot (The Design System Showcase board directly matching the top left of Figma)
- */
 @Composable
 fun BadmiDesignSystemShowcaseScreen(
     onBackClick: () -> Unit
@@ -153,7 +156,6 @@ fun BadmiDesignSystemShowcaseScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // Brand Logo & Header
             BadmiCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -175,7 +177,7 @@ fun BadmiDesignSystemShowcaseScreen(
                             text = "BadmiSpot Design System",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = BadmiPrimaryDark
+                            color = BadmiTextAccent
                         )
                         Text(
                             text = "Tông màu ngọc bích & cấu trúc Figma tiêu chuẩn",
@@ -186,8 +188,7 @@ fun BadmiDesignSystemShowcaseScreen(
                 }
             }
 
-            // Colors Palette
-            Text(text = "1. Bảng màu thương hiệu (Brand Colors)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(text = "1. Bảng màu thương hiệu (Brand Colors)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -195,32 +196,28 @@ fun BadmiDesignSystemShowcaseScreen(
                 ColorSwatch(color = BadmiPrimary, name = "Primary\n#0F6B4D", textColor = Color.White, modifier = Modifier.weight(1f))
                 ColorSwatch(color = BadmiPrimaryDark, name = "Dark\n#094E37", textColor = Color.White, modifier = Modifier.weight(1f))
                 ColorSwatch(color = BadmiMint, name = "Mint\n#2EC486", textColor = Color.White, modifier = Modifier.weight(1f))
-                ColorSwatch(color = BadmiPrimaryLight, name = "Light\n#EAF5EF", textColor = BadmiPrimaryDark, modifier = Modifier.weight(1f))
+                ColorSwatch(color = BadmiPrimaryLight, name = "Light\n#EAF5EF", textColor = BadmiTextAccent, modifier = Modifier.weight(1f))
             }
 
-            // Buttons
-            Text(text = "2. Nút bấm tương tác (Buttons)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(text = "2. Nút bấm tương tác (Buttons)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
             BadmiButton(text = "Nút chính (Primary CTA)", onClick = {})
             BadmiOutlinedButton(text = "Nút phụ (Outlined Button)", onClick = {})
 
-            // Badges & Chips
-            Text(text = "3. Thẻ trạng thái & Nhãn (Badges & Chips)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(text = "3. Thẻ trạng thái & Nhãn (Badges & Chips)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BadmiBadge(text = "Sắp tới")
-                BadmiBadge(text = "Đã hoàn thành", containerColor = BadmiMintSoft, contentColor = BadmiPrimaryDark)
+                BadmiBadge(text = "Đã hoàn thành", containerColor = BadmiMintSoft, contentColor = BadmiTextAccent)
                 BadmiBadge(text = "Đã hủy", containerColor = BadmiDangerLight, contentColor = BadmiDanger)
                 BadmiBadge(text = "4.9 ★", containerColor = BadmiOrangeLight, contentColor = BadmiOrange)
             }
 
-            // Filter Chips
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BadmiChip(text = "Đã chọn", isSelected = true, onClick = {})
                 BadmiChip(text = "Chưa chọn", isSelected = false, onClick = {})
                 BadmiChip(text = "Có lọc", isSelected = false, onClick = {}, icon = Icons.Default.FilterAlt)
             }
 
-            // Typography Showcase
-            Text(text = "4. Cấu trúc chữ (Typography Scale)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(text = "4. Cấu trúc chữ (Typography Scale)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
             BadmiCard {
                 Text(text = "H1 Headline (24sp Bold)", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
                 Spacer(modifier = Modifier.height(4.dp))

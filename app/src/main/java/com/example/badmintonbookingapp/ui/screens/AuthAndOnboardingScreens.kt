@@ -1,5 +1,6 @@
 package com.example.badmintonbookingapp.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,22 +8,33 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.badmintonbookingapp.R
+import com.example.badmintonbookingapp.data.BadmiData
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
+import com.example.badmintonbookingapp.util.GoogleSignInHelper
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun WelcomeScreen(
@@ -39,7 +51,6 @@ fun WelcomeScreen(
     ) {
         Spacer(modifier = Modifier.height(40.dp))
 
-        // Center Brand Identity
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 modifier = Modifier
@@ -58,29 +69,28 @@ fun WelcomeScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             Text(
-                text = "BadmiSpot",
+                text = stringResource(R.string.app_name),
                 fontSize = 32.sp,
                 fontWeight = FontWeight.Bold,
-                color = BadmiPrimaryDark
+                color = BadmiTextAccent
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Bắn cầu lông, bạn chơi, một chạm.",
+                text = stringResource(R.string.app_tagline),
                 fontSize = 15.sp,
                 color = BadmiTextSecondary,
                 textAlign = TextAlign.Center
             )
         }
 
-        // Action Buttons
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             BadmiButton(
-                text = "Bắt đầu ngay →",
+                text = "Tạo tài khoản bằng Gmail →",
                 onClick = onGetStarted
             )
 
@@ -99,13 +109,22 @@ fun LoginScreen(
     onNavigateToRegister: () -> Unit,
     onBackClick: () -> Unit
 ) {
-    var phoneOrEmail by remember { mutableStateOf("0908 190 228") }
-    var password by remember { mutableStateOf("••••••••") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var emailInput by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var showForgotDialog by remember { mutableStateOf(false) }
+    var showDemoPhoneSection by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Đăng nhập",
+                title = stringResource(R.string.auth_login),
                 onBackClick = onBackClick
             )
         }
@@ -117,7 +136,7 @@ fun LoginScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "Chào mừng trở lại! 👋",
@@ -126,45 +145,177 @@ fun LoginScreen(
                 color = BadmiTextPrimary
             )
             Text(
-                text = "Nhập thông tin để tiếp tục đặt sân và ghép kèo",
+                text = "Đăng nhập bằng tài khoản Google (Gmail) để đồng bộ lịch đặt sân và phòng ghép trận trên mọi thiết bị.",
                 fontSize = 13.sp,
                 color = BadmiTextSecondary
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            // Primary Real Google Sign-In Button (Gmail 1-tap via Firebase Auth)
+            OutlinedButton(
+                onClick = {
+                    if (isLoading) return@OutlinedButton
+                    isLoading = true
+                    errorMsg = null
+                    scope.launch {
+                        val tokenRes = GoogleSignInHelper.requestGoogleIdToken(context)
+                        tokenRes.onSuccess { idToken ->
+                            BadmiData.loginWithGoogleIdToken(idToken)
+                                .onSuccess {
+                                    isLoading = false
+                                    Toast.makeText(context, "Chào mừng ${it.name}!", Toast.LENGTH_SHORT).show()
+                                    onLoginSuccess()
+                                }
+                                .onFailure { err ->
+                                    isLoading = false
+                                    errorMsg = err.message
+                                }
+                        }.onFailure { err ->
+                            isLoading = false
+                            errorMsg = err.message
+                        }
+                    }
+                },
+                enabled = !isLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(26.dp),
+                border = androidx.compose.foundation.BorderStroke(1.2.dp, BadmiBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = BadmiSurface,
+                    contentColor = BadmiTextPrimary
+                )
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = BadmiPrimary)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Đang xác thực với Firebase...", fontWeight = FontWeight.SemiBold)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Mail,
+                        contentDescription = null,
+                        tint = BadmiDanger,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Tiếp tục với Google (Gmail)",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BadmiTextPrimary
+                    )
+                }
+            }
 
-            Text("Số điện thoại hoặc Email", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f), color = BadmiBorder)
+                Text(
+                    text = "  hoặc đăng nhập bằng Email  ",
+                    fontSize = 12.sp,
+                    color = BadmiTextMuted
+                )
+                HorizontalDivider(modifier = Modifier.weight(1f), color = BadmiBorder)
+            }
+
+            Text("Địa chỉ Gmail / Email", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
-                value = phoneOrEmail,
-                onValueChange = { phoneOrEmail = it },
+                value = emailInput,
+                onValueChange = {
+                    emailInput = it
+                    errorMsg = null
+                },
+                placeholder = { Text("VD: tenban@gmail.com") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Text("Mật khẩu", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Mật khẩu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it },
+                onValueChange = {
+                    password = it
+                    errorMsg = null
+                },
+                placeholder = { Text("Nhập mật khẩu (tối thiểu 6 ký tự)") },
+                singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = "Hiện/Ẩn mật khẩu"
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
 
+            if (errorMsg != null) {
+                Surface(
+                    color = BadmiDangerLight,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMsg!!,
+                        color = BadmiDanger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+            if (infoMessage != null) {
+                Surface(
+                    color = BadmiMintSoft,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = infoMessage!!,
+                        color = BadmiTextAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
             Text(
-                text = "Quên mật khẩu?",
+                text = stringResource(R.string.auth_forgot_password),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BadmiPrimary,
-                modifier = Modifier.align(Alignment.End)
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .clickable { showForgotDialog = true }
             )
-
-            Spacer(modifier = Modifier.height(10.dp))
 
             BadmiButton(
-                text = "Đăng nhập",
-                onClick = onLoginSuccess
+                text = if (isLoading) "Đang đăng nhập..." else stringResource(R.string.auth_login),
+                enabled = !isLoading,
+                onClick = {
+                    isLoading = true
+                    errorMsg = null
+                    scope.launch {
+                        BadmiData.loginWithGmail(emailInput, password)
+                            .onSuccess {
+                                isLoading = false
+                                onLoginSuccess()
+                            }
+                            .onFailure { err ->
+                                isLoading = false
+                                errorMsg = err.message
+                            }
+                    }
+                }
             )
-
-            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -173,14 +324,145 @@ fun LoginScreen(
             ) {
                 Text("Chưa có tài khoản? ", fontSize = 13.sp, color = BadmiTextSecondary)
                 Text(
-                    text = "Đăng ký ngay",
+                    text = "Đăng ký bằng Gmail",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = BadmiPrimary,
                     modifier = Modifier.clickable { onNavigateToRegister() }
                 )
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            HorizontalDivider(color = BadmiBorderLight)
+
+            // Secondary Phone Demo Login (for offline/presentation testing only)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showDemoPhoneSection = !showDemoPhoneSection }
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Đăng nhập nhanh bằng SĐT (Chế độ trải nghiệm)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = BadmiTextSecondary
+                )
+                Icon(
+                    imageVector = if (showDemoPhoneSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = BadmiTextMuted
+                )
+            }
+
+            if (showDemoPhoneSection) {
+                BadmiCard {
+                    Text(
+                        text = "Chọn tài khoản trải nghiệm (không cần SMS trả phí):",
+                        fontSize = 11.sp,
+                        color = BadmiTextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BadmiChip(
+                            text = "Người chơi (SĐT)",
+                            isSelected = false,
+                            icon = Icons.Default.PhoneAndroid,
+                            onClick = {
+                                BadmiData.login("0908 190 228", "123456").onSuccess { onLoginSuccess() }
+                            }
+                        )
+                        BadmiChip(
+                            text = "Quản lý sân",
+                            isSelected = false,
+                            icon = Icons.Default.VerifiedUser,
+                            onClick = {
+                                BadmiData.login("admin@badmispot.vn", "123456").onSuccess { onLoginSuccess() }
+                            }
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    if (showForgotDialog) {
+        var resetEmail by remember { mutableStateOf(emailInput) }
+        var newLocalPwd by remember { mutableStateOf("") }
+        var dialogErr by remember { mutableStateOf<String?>(null) }
+        val isCloud = BadmiData.isFirebaseConnected
+
+        AlertDialog(
+            onDismissRequest = { showForgotDialog = false },
+            title = { Text("Khôi phục mật khẩu", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isCloud) {
+                            "Nhập địa chỉ Gmail của bạn. Firebase sẽ gửi liên kết đặt lại mật khẩu thật vào hộp thư đến (miễn phí)."
+                        } else {
+                            "Nhập Email/SĐT đã đăng ký và mật khẩu mới để cập nhật tài khoản."
+                        },
+                        fontSize = 12.sp,
+                        color = BadmiTextSecondary
+                    )
+                    OutlinedTextField(
+                        value = resetEmail,
+                        onValueChange = {
+                            resetEmail = it
+                            dialogErr = null
+                        },
+                        label = { Text("Địa chỉ Gmail / Email") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!isCloud) {
+                        OutlinedTextField(
+                            value = newLocalPwd,
+                            onValueChange = {
+                                newLocalPwd = it
+                                dialogErr = null
+                            },
+                            label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (dialogErr != null) {
+                        Text(dialogErr!!, color = BadmiDanger, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            BadmiData.sendPasswordReset(resetEmail, newLocalPwd)
+                                .onSuccess {
+                                    infoMessage = if (isCloud) {
+                                        "Đã gửi email đặt lại mật khẩu tới $resetEmail! Vui lòng kiểm tra hộp thư Gmail."
+                                    } else {
+                                        "Đã cập nhật mật khẩu mới thành công!"
+                                    }
+                                    showForgotDialog = false
+                                }
+                                .onFailure { dialogErr = it.message }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
+                ) {
+                    Text(if (isCloud) "Gửi email khôi phục" else "Cập nhật")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForgotDialog = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
     }
 }
 
@@ -189,14 +471,18 @@ fun RegisterScreen(
     onNavigateToOtp: () -> Unit,
     onBackClick: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var fullName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Tạo tài khoản BadmiSpot",
+                title = "Đăng ký tài khoản Gmail",
                 onBackClick = onBackClick
             )
         }
@@ -208,47 +494,111 @@ fun RegisterScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Tham gia cộng đồng cầu lông",
+                text = "Tham gia cộng đồng BadmiSpot",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
+            Text(
+                text = "Đăng ký bằng Gmail qua Firebase Auth — hệ thống sẽ gửi email xác thực miễn phí vào hộp thư của bạn.",
+                fontSize = 12.sp,
+                color = BadmiTextSecondary
+            )
 
-            Text("Họ và tên", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Họ và tên", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = fullName,
-                onValueChange = { fullName = it },
-                placeholder = { Text("Ví dụ: Nguyễn Minh") },
+                onValueChange = {
+                    fullName = it
+                    errorMsg = null
+                },
+                placeholder = { Text("Ví dụ: Nguyễn Quốc Bảo") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Text("Số điện thoại", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Địa chỉ Gmail", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
+            OutlinedTextField(
+                value = email,
+                onValueChange = {
+                    email = it
+                    errorMsg = null
+                },
+                placeholder = { Text("Ví dụ: quocbao@gmail.com") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            Text("Số điện thoại liên hệ khi đặt sân", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = phone,
-                onValueChange = { phone = it },
-                placeholder = { Text("Ví dụ: 0908 190 228") },
+                onValueChange = {
+                    phone = it
+                    errorMsg = null
+                },
+                placeholder = { Text("Ví dụ: 0912345678") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Text("Mật khẩu", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("Mật khẩu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it },
+                onValueChange = {
+                    password = it
+                    errorMsg = null
+                },
                 placeholder = { Text("Tối thiểu 6 ký tự") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            if (errorMsg != null) {
+                Surface(
+                    color = BadmiDangerLight,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMsg!!,
+                        color = BadmiDanger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             BadmiButton(
-                text = "Tiếp tục nhận OTP →",
-                onClick = onNavigateToOtp
+                text = if (isLoading) "Đang tạo tài khoản..." else "Đăng ký & Nhận mã OTP →",
+                enabled = !isLoading,
+                onClick = {
+                    isLoading = true
+                    errorMsg = null
+                    scope.launch {
+                        BadmiData.registerWithGmail(fullName, email, phone, password)
+                            .onSuccess {
+                                isLoading = false
+                                onNavigateToOtp()
+                            }
+                            .onFailure { err ->
+                                isLoading = false
+                                errorMsg = err.message
+                            }
+                    }
+                }
             )
         }
     }
@@ -259,12 +609,39 @@ fun OtpScreen(
     onVerifySuccess: () -> Unit,
     onBackClick: () -> Unit
 ) {
-    val otpValues = remember { mutableStateListOf("8", "8", "2", "3") }
+    val user = BadmiData.sampleUser
+    val isEmailFlow = user.authProvider == "email" || user.authProvider == "google"
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var countdown by remember { mutableIntStateOf(45) }
+    var isChecking by remember { mutableStateOf(false) }
+    var statusMsg by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
+
+    // 6-digit Email OTP or 4-digit Phone OTP
+    var emailOtpInput by remember { mutableStateOf("") }
+    val activeEmailOtp = BadmiData.currentEmailOtp
+    var otpCode by remember { mutableStateOf("") }
+    val activeOtp = BadmiData.currentOtpCode
+
+    LaunchedEffect(isEmailFlow, activeEmailOtp) {
+        if (isEmailFlow && activeEmailOtp.isBlank()) {
+            BadmiData.resendEmailOtp()
+        }
+    }
+
+    LaunchedEffect(countdown) {
+        if (countdown > 0) {
+            delay(1000L)
+            countdown--
+        }
+    }
 
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Xác nhận mã OTP",
+                title = if (isEmailFlow) "Xác thực địa chỉ Gmail" else stringResource(R.string.auth_otp_title),
                 onBackClick = onBackClick
             )
         }
@@ -274,59 +651,263 @@ fun OtpScreen(
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = "Nhập mã xác nhận",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = BadmiTextPrimary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Mã gồm 4 số đã được gửi qua tin nhắn tới số điện thoại của bạn",
-                fontSize = 13.sp,
-                color = BadmiTextSecondary,
-                textAlign = TextAlign.Center
-            )
+            if (isEmailFlow) {
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .background(BadmiPrimaryLight, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MarkEmailRead,
+                        contentDescription = null,
+                        tint = BadmiPrimary,
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
 
-            Spacer(modifier = Modifier.height(30.dp))
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Nhập mã OTP 6 số xác thực Gmail",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BadmiTextPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Mã xác thực 6 số đã được cấp cho tài khoản ${user.email} (lưu bảo mật trên Cloud Firestore, hiệu lực 5 phút).",
+                    fontSize = 13.sp,
+                    color = BadmiTextSecondary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 18.sp
+                )
 
-            // 4 OTP Boxes
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                otpValues.forEach { digit ->
-                    Box(
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Instant In-App Gmail OTP Card (avoids broken dynamic link issues on Spark plan)
+                if (activeEmailOtp.isNotBlank()) {
+                    Surface(
+                        color = BadmiMintSoft,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .size(56.dp)
-                            .background(BadmiSurface, RoundedCornerShape(12.dp))
-                            .border(1.5.dp, BadmiPrimary, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .border(1.dp, BadmiPrimary, RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "✉️ Mã OTP cho ${user.email}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BadmiTextAccent
+                                )
+                                Text(
+                                    text = "Mã xác nhận của bạn: $activeEmailOtp",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BadmiTextPrimary
+                                )
+                            }
+                            TextButton(onClick = {
+                                emailOtpInput = activeEmailOtp
+                                statusMsg = null
+                            }) {
+                                Text("Điền nhanh", fontWeight = FontWeight.Bold, color = BadmiPrimary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 6-digit OTP boxes
+                BasicTextField(
+                    value = emailOtpInput,
+                    onValueChange = { input ->
+                        emailOtpInput = input.filter { it.isDigit() }.take(6)
+                        statusMsg = null
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    decorationBox = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (index in 0 until 6) {
+                                val digit = emailOtpInput.getOrNull(index)?.toString() ?: ""
+                                val isFocused = emailOtpInput.length == index
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 44.dp, height = 52.dp)
+                                        .background(BadmiSurface, RoundedCornerShape(12.dp))
+                                        .border(
+                                            width = if (isFocused || digit.isNotEmpty()) 1.8.dp else 1.dp,
+                                            color = if (isFocused || digit.isNotEmpty()) BadmiPrimary else BadmiBorder,
+                                            shape = RoundedCornerShape(12.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = digit,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BadmiTextAccent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+
+                if (statusMsg != null) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Surface(
+                        color = if (isError) BadmiDangerLight else BadmiMintSoft,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = digit,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = BadmiPrimaryDark
+                            text = statusMsg!!,
+                            color = if (isError) BadmiDanger else BadmiTextAccent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                BadmiButton(
+                    text = if (isChecking) "Đang xác thực..." else "Xác nhận mã OTP →",
+                    enabled = emailOtpInput.length == 6 && !isChecking,
+                    onClick = {
+                        isChecking = true
+                        statusMsg = null
+                        scope.launch {
+                            BadmiData.verifyEmailOtp(emailOtpInput)
+                                .onSuccess {
+                                    isChecking = false
+                                    Toast.makeText(context, "Xác thực tài khoản Gmail thành công!", Toast.LENGTH_SHORT).show()
+                                    onVerifySuccess()
+                                }
+                                .onFailure { err ->
+                                    isChecking = false
+                                    isError = true
+                                    statusMsg = err.message
+                                }
+                        }
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (countdown > 0) {
+                    Text(
+                        text = "Gửi lại mã OTP sau ${countdown}s",
+                        fontSize = 12.sp,
+                        color = BadmiTextMuted
+                    )
+                } else {
+                    BadmiOutlinedButton(
+                        text = "Gửi lại mã OTP mới",
+                        onClick = {
+                            scope.launch {
+                                BadmiData.resendEmailOtp()
+                                    .onSuccess { newCode ->
+                                        isError = false
+                                        emailOtpInput = ""
+                                        statusMsg = "Đã cấp mã OTP mới ($newCode) cho ${user.email}."
+                                        countdown = 45
+                                    }
+                                    .onFailure { err ->
+                                        isError = true
+                                        statusMsg = err.message
+                                    }
+                            }
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                TextButton(onClick = onVerifySuccess) {
+                    Text("Xác thực sau, tiếp tục vào ứng dụng", color = BadmiTextSecondary, fontSize = 13.sp)
+                }
+            } else {
+                // Fallback OTP flow for Phone registration
+                Text(
+                    text = "Nhập 4 chữ số xác nhận",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BadmiTextPrimary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Mã xác thực tạm thời cho chế độ SĐT: $activeOtp",
+                    fontSize = 13.sp,
+                    color = BadmiPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(22.dp))
+
+                BasicTextField(
+                    value = otpCode,
+                    onValueChange = { input ->
+                        otpCode = input.filter { it.isDigit() }.take(4)
+                        statusMsg = null
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    decorationBox = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            for (index in 0 until 4) {
+                                val digit = otpCode.getOrNull(index)?.toString() ?: ""
+                                val isFocused = otpCode.length == index
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .background(BadmiSurface, RoundedCornerShape(12.dp))
+                                        .border(
+                                            width = if (isFocused || digit.isNotEmpty()) 1.8.dp else 1.dp,
+                                            color = if (isFocused || digit.isNotEmpty()) BadmiPrimary else BadmiBorder,
+                                            shape = RoundedCornerShape(12.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = digit,
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = BadmiTextAccent
+                                    )
+                                }
+                            }
+                        }
+                    }
+                )
+
+                if (statusMsg != null) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(statusMsg!!, color = BadmiDanger, fontSize = 12.sp)
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+                BadmiButton(
+                    text = "Xác nhận hoàn tất",
+                    enabled = otpCode.length == 4,
+                    onClick = {
+                        BadmiData.verifyOtp(otpCode)
+                            .onSuccess { onVerifySuccess() }
+                            .onFailure { statusMsg = it.message }
+                    }
+                )
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Text(
-                text = "Gửi lại mã sau 45s",
-                fontSize = 12.sp,
-                color = BadmiTextMuted
-            )
-
-            Spacer(modifier = Modifier.height(30.dp))
-
-            BadmiButton(
-                text = "Xác nhận hoàn tất",
-                onClick = onVerifySuccess
-            )
         }
     }
 }
@@ -335,11 +916,11 @@ fun OtpScreen(
 fun SkillAssessmentScreen(
     onComplete: () -> Unit
 ) {
-    var selectedLevel by remember { mutableStateOf("Trung bình") }
+    var selectedLevel by remember { mutableStateOf("Trung bình khá (B+)") }
     val levels = listOf(
         Pair("Mới làm quen", "Mới chơi dưới 6 tháng, đang rèn cầm vợt và đánh đều"),
         Pair("Trung bình", "Đã nắm rõ luật, phát cầu chuẩn, giao lưu thoải mái"),
-        Pair("Khá (B)", "Đập cầu uy lực, bộ chân di chuyển linh hoạt, đánh chiến thuật"),
+        Pair("Trung bình khá (B+)", "Đập cầu uy lực, bộ chân di chuyển linh hoạt, đánh chiến thuật"),
         Pair("Bán chuyên / Thi đấu", "Từng tham gia các giải phong trào, thể lực bền bỉ")
     )
 
@@ -359,7 +940,10 @@ fun SkillAssessmentScreen(
                 Column(modifier = Modifier.padding(20.dp)) {
                     BadmiButton(
                         text = "Vào ứng dụng ngay 🏸",
-                        onClick = onComplete
+                        onClick = {
+                            BadmiData.completeOnboarding(selectedLevel)
+                            onComplete()
+                        }
                     )
                 }
             }

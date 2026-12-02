@@ -1,7 +1,7 @@
 package com.example.badmintonbookingapp.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,13 +10,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -25,14 +24,17 @@ import com.example.badmintonbookingapp.data.BadmiData
 import com.example.badmintonbookingapp.model.BookingItem
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
+import com.example.badmintonbookingapp.util.BadmiLocationHelper
 
 @Composable
 fun MyBookingsScreen(
     onNavigateToDetail: (String) -> Unit,
-    onNavigateToCancel: (String) -> Unit
+    onNavigateToCancel: (String) -> Unit,
+    onNavigateToRebook: (String) -> Unit = {}
 ) {
     val tabs = listOf("Sắp tới", "Đã hoàn thành", "Đã hủy")
     var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -42,11 +44,10 @@ fun MyBookingsScreen(
     ) {
         BadmiTopBar(
             title = "Lịch hẹn ra sân",
-            subtitle = "Quản lý lượt đặt & vé check-in",
+            subtitle = "Quản lý lượt đặt & vé check-in QR",
             showBack = false
         )
 
-        // Tab Selector Row
         SecondaryTabRow(
             selectedTabIndex = selectedTabIndex,
             containerColor = BadmiSurface,
@@ -59,44 +60,51 @@ fun MyBookingsScreen(
             }
         ) {
             tabs.forEachIndexed { index, title ->
+                val count = BadmiData.getFilteredBookings(status = title).size
                 Tab(
                     selected = selectedTabIndex == index,
                     onClick = { selectedTabIndex = index },
                     text = {
                         Text(
-                            text = title,
+                            text = "$title ($count)",
                             fontWeight = if (selectedTabIndex == index) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 13.sp
+                            fontSize = 12.sp
                         )
                     }
                 )
             }
         }
 
-        val filteredBookings = when (selectedTabIndex) {
-            0 -> BadmiData.sampleBookings.filter { it.status == "Sắp tới" }
-            1 -> BadmiData.sampleBookings.filter { it.status == "Đã hoàn thành" }
-            else -> BadmiData.sampleBookings.filter { it.status == "Đã hủy" }
+        Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+            BadmiSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Tìm theo tên sân, mã đặt sân..."
+            )
         }
+
+        val currentStatus = tabs[selectedTabIndex]
+        val filteredBookings = BadmiData.getFilteredBookings(status = currentStatus, query = searchQuery)
 
         if (filteredBookings.isEmpty()) {
             EmptyStateView(
                 title = "Chưa có lịch đặt nào",
-                subtitle = "Bạn chưa có lịch hẹn ở mục này. Hãy tìm sân và đặt lịch ngay nhé!"
+                subtitle = "Bạn chưa có lịch hẹn ở mục '$currentStatus'. Hãy tìm sân và đặt lịch ngay nhé!"
             )
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                    .padding(horizontal = 20.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 filteredBookings.forEach { booking ->
                     BookingItemCard(
                         booking = booking,
                         onViewDetail = { onNavigateToDetail(booking.id) },
-                        onCancel = { onNavigateToCancel(booking.id) }
+                        onCancel = { onNavigateToCancel(booking.id) },
+                        onRebook = { onNavigateToRebook(booking.courtId) }
                     )
                 }
             }
@@ -108,11 +116,12 @@ fun MyBookingsScreen(
 fun BookingItemCard(
     booking: BookingItem,
     onViewDetail: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onRebook: () -> Unit = {}
 ) {
     val statusColor = when (booking.status) {
         "Sắp tới" -> BadmiPrimary
-        "Đã hoàn thành" -> BadmiMint
+        "Đã hoàn thành" -> BadmiTextAccent
         else -> BadmiDanger
     }
     val statusBg = when (booking.status) {
@@ -133,11 +142,18 @@ fun BookingItemCard(
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
-            BadmiBadge(
-                text = booking.status,
-                containerColor = statusBg,
-                contentColor = statusColor
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BadmiBadge(
+                    text = booking.paymentStatus,
+                    containerColor = BadmiSurfaceVariant,
+                    contentColor = BadmiTextSecondary
+                )
+                BadmiBadge(
+                    text = booking.status,
+                    containerColor = statusBg,
+                    contentColor = statusColor
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -167,6 +183,15 @@ fun BookingItemCard(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BadmiTextPrimary
+            )
+        }
+
+        if (booking.extrasSummary.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Dịch vụ thêm: ${booking.extrasSummary}",
+                fontSize = 11.sp,
+                color = BadmiPrimary
             )
         }
 
@@ -215,10 +240,13 @@ fun BookingItemCard(
                         }
                     }
                 } else {
+                    TextButton(onClick = onRebook) {
+                        Text("Đặt lại sân", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadmiPrimary)
+                    }
                     OutlinedButton(
                         onClick = onViewDetail,
                         shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text("Chi tiết vé", fontSize = 12.sp)
                     }
@@ -234,7 +262,8 @@ fun BookingDetailQrScreen(
     onBackClick: () -> Unit,
     onCancelClick: () -> Unit
 ) {
-    val booking = BadmiData.sampleBookings.find { it.id == bookingId } ?: BadmiData.sampleBookings[0]
+    val booking = BadmiData.sampleBookings.find { it.id == bookingId } ?: BadmiData.sampleBookings.firstOrNull()
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -245,6 +274,28 @@ fun BookingDetailQrScreen(
             )
         }
     ) { innerPadding ->
+        if (booking == null) {
+            EmptyStateView("Không tìm thấy lịch đặt", "Lịch hẹn này không tồn tại.")
+            return@Scaffold
+        }
+
+        val court = BadmiData.sampleCourts.find { it.id == booking.courtId }
+        val badgeText = when (booking.status) {
+            "Đã hoàn thành" -> "ĐÃ CHECK-IN & HOÀN THÀNH"
+            "Đã hủy" -> "LỊCH ĐẶT ĐÃ HỦY"
+            else -> "VÉ HỢP LỆ • SẴN SÀNG NHẬN SÂN"
+        }
+        val badgeBg = when (booking.status) {
+            "Đã hoàn thành" -> BadmiMintSoft
+            "Đã hủy" -> BadmiDangerLight
+            else -> BadmiPrimaryLight
+        }
+        val badgeFg = when (booking.status) {
+            "Đã hoàn thành" -> BadmiTextAccent
+            "Đã hủy" -> BadmiDanger
+            else -> BadmiTextAccent
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -254,16 +305,15 @@ fun BookingDetailQrScreen(
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Main Ticket Pass
             BadmiCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     BadmiBadge(
-                        text = "VÉ ĐÃ THANH TOÁN TOÀN BỘ",
-                        containerColor = BadmiPrimaryLight,
-                        contentColor = BadmiPrimaryDark
+                        text = badgeText,
+                        containerColor = badgeBg,
+                        contentColor = badgeFg
                     )
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -283,22 +333,10 @@ fun BookingDetailQrScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // QR Code
-                    Box(
-                        modifier = Modifier
-                            .size(190.dp)
-                            .background(BadmiSurfaceVariant, RoundedCornerShape(16.dp))
-                            .border(1.dp, BadmiBorder, RoundedCornerShape(16.dp))
-                            .padding(14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.QrCode2,
-                            contentDescription = "QR Code Checkin",
-                            tint = BadmiPrimaryDark,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    BadmiQrCodeView(
+                        payload = booking.qrCode,
+                        modifier = Modifier.size(190.dp)
+                    )
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
@@ -308,34 +346,69 @@ fun BookingDetailQrScreen(
                         color = BadmiTextPrimary
                     )
                     Text(
-                        text = "Quét tại quầy soát vé để nhận sân",
+                        text = "Quét mã tại quầy lễ tân hoặc nhập ở màn Quản lý Sân",
                         fontSize = 12.sp,
-                        color = BadmiTextSecondary
+                        color = BadmiTextSecondary,
+                        textAlign = TextAlign.Center
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
                     HorizontalDivider(color = BadmiBorderLight)
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    InfoRow(label = "Mã đặt sân", value = booking.bookingCode)
+                    InfoRow(label = "Người đặt", value = "${booking.customerName} (${booking.customerPhone})")
                     InfoRow(label = "Thời gian", value = booking.timeSlot)
                     InfoRow(label = "Ngày", value = booking.date)
                     InfoRow(label = "Địa chỉ", value = booking.address)
-                    InfoRow(label = "Tổng tiền", value = formatCurrency(booking.totalPrice), isBold = true, valueColor = BadmiPrimary)
+                    InfoRow(label = "Kênh thanh toán", value = booking.paymentMethod)
+                    InfoRow(label = "Trạng thái phí", value = booking.paymentStatus, isBold = true)
+                    if (booking.extrasSummary.isNotBlank()) {
+                        InfoRow(label = "Dịch vụ thuê kèm", value = booking.extrasSummary)
+                    }
+                    if (booking.playerNote.isNotBlank()) {
+                        InfoRow(label = "Ghi chú", value = booking.playerNote)
+                    }
+                    if (booking.checkedInAt.isNotBlank()) {
+                        InfoRow(label = "Giờ Check-in", value = booking.checkedInAt, valueColor = BadmiPrimary)
+                    }
+                    if (booking.cancelReason.isNotBlank()) {
+                        InfoRow(label = "Lý do hủy", value = booking.cancelReason, valueColor = BadmiDanger)
+                    }
+                    InfoRow(
+                        label = "Tổng tiền",
+                        value = formatCurrency(booking.totalPrice),
+                        isBold = true,
+                        valueColor = BadmiPrimary
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Action Buttons
             BadmiButton(
-                text = "Xem chỉ đường tới sân",
+                text = "Xem chỉ đường Google Maps",
                 leadingIcon = Icons.Default.Navigation,
-                onClick = {}
+                onClick = {
+                    val lat = court?.latitude ?: BadmiLocationHelper.DEFAULT_LAT
+                    val lng = court?.longitude ?: BadmiLocationHelper.DEFAULT_LNG
+                    BadmiLocationHelper.openGoogleMapsDirections(context, lat, lng, booking.courtName)
+                }
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
-
             if (booking.status == "Sắp tới") {
+                if (BadmiData.sampleUser.isManager) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    BadmiOutlinedButton(
+                        text = "Xác nhận Check-in giao sân (Quản lý)",
+                        onClick = {
+                            BadmiData.completeBooking(booking.id)
+                            Toast.makeText(context, "Đã check-in vé ${booking.bookingCode}!", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
                 TextButton(onClick = onCancelClick) {
                     Text(
                         text = "Bạn muốn hủy lịch hẹn này?",
@@ -353,9 +426,8 @@ fun BookingDetailQrScreen(
 fun CancelBookingDialog(
     bookingId: String,
     onDismiss: () -> Unit,
-    onConfirmCancel: () -> Unit
+    onConfirmCancel: (reason: String) -> Unit
 ) {
-    var selectedReason by remember { mutableStateOf("Bận việc đột xuất") }
     val reasons = listOf(
         "Bận việc đột xuất không sắp xếp được",
         "Thay đổi địa điểm chơi khác",
@@ -363,6 +435,7 @@ fun CancelBookingDialog(
         "Lý do thời tiết / sức khỏe",
         "Lý do khác"
     )
+    var selectedReason by remember { mutableStateOf(reasons.first()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -377,7 +450,7 @@ fun CancelBookingDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Chính sách hoàn tiền: Hủy trước 4 tiếng được hoàn 100% vào số dư ví.",
+                    text = "Chính sách hoàn tiền: Hủy trước 4 tiếng được hoàn 100% và giải phóng khung giờ ngay lập tức trên hệ thống.",
                     fontSize = 12.sp,
                     color = BadmiTextSecondary
                 )
@@ -414,7 +487,7 @@ fun CancelBookingDialog(
         },
         confirmButton = {
             Button(
-                onClick = onConfirmCancel,
+                onClick = { onConfirmCancel(selectedReason) },
                 colors = ButtonDefaults.buttonColors(containerColor = BadmiDanger)
             ) {
                 Text("Xác nhận hủy lịch", color = Color.White)

@@ -1,12 +1,12 @@
 package com.example.badmintonbookingapp.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,12 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.badmintonbookingapp.data.BadmiData
-import com.example.badmintonbookingapp.model.Court
+import com.example.badmintonbookingapp.data.BadmiDateUtils
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
 
@@ -30,31 +31,34 @@ import com.example.badmintonbookingapp.ui.theme.*
 fun CourtBookingSlotScreen(
     courtId: String,
     onBackClick: () -> Unit,
-    onProceedToSummary: (courtId: String, selectedSlotsCount: Int, totalPrice: Int) -> Unit
+    onProceedToSummary: () -> Unit
 ) {
     val court = BadmiData.sampleCourts.find { it.id == courtId } ?: BadmiData.sampleCourts[0]
+    val days = remember { BadmiDateUtils.getUpcomingDays(7) }
 
-    val days = listOf(
-        Pair("T2", "20"),
-        Pair("T3", "21"),
-        Pair("T4", "22"),
-        Pair("T5", "23"),
-        Pair("T6", "24"),
-        Pair("T7", "25"),
-        Pair("CN", "26")
-    )
-    var selectedDayIndex by remember { mutableIntStateOf(2) } // T4 22
+    val courtCount = court.totalCourts.coerceIn(2, 8)
+    val courtNumbers = remember(courtCount) {
+        (1..courtCount).map { "Sân %02d".format(it) }
+    }
+    var selectedCourtNum by remember { mutableStateOf(courtNumbers.getOrElse(1) { "Sân 01" }) }
 
-    val courtNumbers = listOf("Sân 01", "Sân 02", "Sân 03", "Sân 04")
-    var selectedCourtNum by remember { mutableStateOf("Sân 02") }
+    val initialDayIdx = remember(court.id) {
+        val todaySlots = BadmiData.getTimeSlotsForCourt(court, selectedCourtNum, days[0].dateKey)
+        if (todaySlots.any { it.isAvailable }) 0 else 1.coerceAtMost(days.lastIndex)
+    }
+    var selectedDayIndex by remember { mutableIntStateOf(initialDayIdx) }
+    val selectedDay = days[selectedDayIndex]
 
-    // Slot state
-    var selectedSlots by remember {
-        mutableStateOf(setOf("18:00 - 19:00", "19:00 - 20:00"))
+    val allSlots = BadmiData.getTimeSlotsForCourt(court, selectedCourtNum, selectedDay.dateKey)
+    var selectedSlots by remember { mutableStateOf(emptySet<String>()) }
+
+    LaunchedEffect(selectedDayIndex, selectedCourtNum) {
+        selectedSlots = selectedSlots.filter { time ->
+            allSlots.any { it.time == time && it.isAvailable }
+        }.toSet()
     }
 
-    val pricePerSlot = 120000
-    val totalAmount = selectedSlots.size * pricePerSlot
+    val totalAmount = allSlots.filter { selectedSlots.contains(it.time) }.sumOf { it.price }
 
     Scaffold(
         topBar = {
@@ -79,7 +83,7 @@ fun CourtBookingSlotScreen(
                 ) {
                     Column {
                         Text(
-                            text = "${selectedSlots.size} giờ đã chọn",
+                            text = "${selectedSlots.size} giờ đã chọn • $selectedCourtNum",
                             fontSize = 12.sp,
                             color = BadmiTextSecondary
                         )
@@ -94,7 +98,15 @@ fun CourtBookingSlotScreen(
                     Button(
                         onClick = {
                             if (selectedSlots.isNotEmpty()) {
-                                onProceedToSummary(court.id, selectedSlots.size, totalAmount)
+                                BadmiData.prepareBookingDraft(
+                                    court = court,
+                                    courtNumber = selectedCourtNum,
+                                    dateLabel = selectedDay.fullLabel,
+                                    dateKey = selectedDay.dateKey,
+                                    selectedSlots = selectedSlots.toList(),
+                                    rawAmount = totalAmount
+                                )
+                                onProceedToSummary()
                             }
                         },
                         enabled = selectedSlots.isNotEmpty(),
@@ -125,10 +137,15 @@ fun CourtBookingSlotScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
-            // Court Mini Header Card
             BadmiCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BadmintonRacketIconPlaceholder(modifier = Modifier.size(50.dp))
+                    BadmiResImage(
+                        resName = court.imageRes,
+                        contentDescription = court.name,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
@@ -148,13 +165,25 @@ fun CourtBookingSlotScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Date Picker Row
-            Text(
-                text = "Chọn ngày ra sân",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = BadmiTextPrimary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Chọn ngày ra sân",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BadmiTextPrimary
+                )
+                if (selectedDay.isWeekend) {
+                    BadmiBadge(
+                        text = "Cuối tuần (+15K/h)",
+                        containerColor = BadmiOrangeLight,
+                        contentColor = BadmiOrange
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
@@ -163,11 +192,11 @@ fun CourtBookingSlotScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                days.forEachIndexed { index, pair ->
+                days.forEachIndexed { index, dayOpt ->
                     val isSelected = selectedDayIndex == index
                     Column(
                         modifier = Modifier
-                            .width(52.dp)
+                            .width(60.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .background(if (isSelected) BadmiPrimary else BadmiSurface)
                             .border(
@@ -176,17 +205,17 @@ fun CourtBookingSlotScreen(
                                 RoundedCornerShape(16.dp)
                             )
                             .clickable { selectedDayIndex = index }
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = pair.first,
+                            text = dayOpt.dayOfWeek,
                             fontSize = 12.sp,
-                            color = if (isSelected) BadmiTextWhite.copy(alpha = 0.8f) else BadmiTextSecondary
+                            color = if (isSelected) BadmiTextWhite.copy(alpha = 0.85f) else if (dayOpt.isWeekend) BadmiOrange else BadmiTextSecondary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = pair.second,
+                            text = dayOpt.dayNumber,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isSelected) BadmiTextWhite else BadmiTextPrimary
@@ -197,9 +226,8 @@ fun CourtBookingSlotScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Court Number Selector
             Text(
-                text = "Chọn sân",
+                text = "Chọn sân thi đấu (${court.totalCourts} sân)",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
@@ -207,43 +235,41 @@ fun CourtBookingSlotScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 courtNumbers.forEach { cNum ->
                     BadmiChip(
                         text = cNum,
                         isSelected = selectedCourtNum == cNum,
-                        onClick = { selectedCourtNum = cNum },
-                        modifier = Modifier.weight(1f)
+                        onClick = { selectedCourtNum = cNum }
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Legend Indicator
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 LegendItem(color = BadmiSurface, border = BadmiBorder, label = "Trống")
                 LegendItem(color = BadmiPrimary, border = null, label = "Đang chọn")
-                LegendItem(color = BadmiBorder, border = null, label = "Đã đặt")
+                LegendItem(color = BadmiDangerLight, border = BadmiDanger, label = "Đã kín")
+                LegendItem(color = BadmiSurfaceVariant, border = BadmiBorder, label = "Qua giờ")
             }
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // Time Slots Grid
             Text(
-                text = "Khung giờ trong ngày ($selectedCourtNum)",
-                fontSize = 15.sp,
+                text = "Khung giờ ($selectedCourtNum • ${selectedDay.fullLabel})",
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
             Spacer(modifier = Modifier.height(12.dp))
-
-            val allSlots = BadmiData.sampleTimeSlots
 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 allSlots.chunked(2).forEach { rowSlots ->
@@ -254,14 +280,17 @@ fun CourtBookingSlotScreen(
                         rowSlots.forEach { slot ->
                             val isSelected = selectedSlots.contains(slot.time)
                             val isBooked = slot.isBooked
+                            val isPast = slot.isPast && !isBooked
 
                             val bg = when {
-                                isBooked -> BadmiSurfaceVariant
+                                isBooked -> BadmiDangerLight.copy(alpha = 0.55f)
+                                isPast -> BadmiSurfaceVariant
                                 isSelected -> BadmiPrimary
                                 else -> BadmiSurface
                             }
                             val textColor = when {
-                                isBooked -> BadmiTextMuted
+                                isBooked -> BadmiDanger
+                                isPast -> BadmiTextMuted
                                 isSelected -> BadmiTextWhite
                                 else -> BadmiTextPrimary
                             }
@@ -273,10 +302,14 @@ fun CourtBookingSlotScreen(
                                     .background(bg)
                                     .border(
                                         1.dp,
-                                        if (isSelected) BadmiPrimary else BadmiBorder,
+                                        when {
+                                            isSelected -> BadmiPrimary
+                                            isBooked -> BadmiDanger.copy(alpha = 0.4f)
+                                            else -> BadmiBorder
+                                        },
                                         RoundedCornerShape(14.dp)
                                     )
-                                    .clickable(enabled = !isBooked) {
+                                    .clickable(enabled = slot.isAvailable) {
                                         selectedSlots = if (isSelected) {
                                             selectedSlots - slot.time
                                         } else {
@@ -293,11 +326,15 @@ fun CourtBookingSlotScreen(
                                         fontWeight = FontWeight.Bold,
                                         color = textColor
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = if (isBooked) "Đã kín" else formatCurrency(pricePerSlot),
-                                        fontSize = 11.sp,
-                                        color = if (isSelected) BadmiTextWhite.copy(alpha = 0.85f) else BadmiTextSecondary
+                                        text = when {
+                                            isBooked -> "Đã đặt kín"
+                                            isPast -> "Đã qua giờ"
+                                            else -> "${formatCurrency(slot.price)} • ${slot.priceTierLabel}"
+                                        },
+                                        fontSize = 10.sp,
+                                        color = if (isSelected) BadmiTextWhite.copy(alpha = 0.9f) else BadmiTextSecondary
                                     )
                                 }
                             }
@@ -317,33 +354,40 @@ fun LegendItem(color: Color, border: Color?, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
-                .size(16.dp)
+                .size(14.dp)
                 .background(color, RoundedCornerShape(4.dp))
                 .then(
                     if (border != null) Modifier.border(1.dp, border, RoundedCornerShape(4.dp))
                     else Modifier
                 )
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             color = BadmiTextSecondary
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookingSummaryScreen(
-    courtId: String,
-    selectedHours: Int,
-    rawAmount: Int,
     onBackClick: () -> Unit,
-    onProceedToPayment: () -> Unit
+    onProceedToPayment: (Int) -> Unit
 ) {
-    val court = BadmiData.sampleCourts.find { it.id == courtId } ?: BadmiData.sampleCourts[0]
-    val discount = 20000
-    val finalTotal = (rawAmount - discount).coerceAtLeast(0)
+    val draft = BadmiData.currentBookingDraft
+    val court = BadmiData.sampleCourts.find { it.id == draft.courtId } ?: BadmiData.sampleCourts[0]
+    val user = BadmiData.sampleUser
+    val addOns = BadmiData.bookingAddOns
+    val context = LocalContext.current
+    var showVoucherSheet by remember { mutableStateOf(false) }
+
+    val timeLabel = if (draft.selectedSlots.isNotEmpty()) {
+        "${draft.selectedSlots.joinToString(", ")} (${draft.selectedSlots.size} tiếng)"
+    } else {
+        "Chưa chọn giờ"
+    }
 
     Scaffold(
         topBar = {
@@ -370,7 +414,7 @@ fun BookingSummaryScreen(
                             color = BadmiTextSecondary
                         )
                         Text(
-                            text = formatCurrency(finalTotal),
+                            text = formatCurrency(draft.finalAmount),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = BadmiPrimary
@@ -379,7 +423,8 @@ fun BookingSummaryScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     BadmiButton(
                         text = "Chọn phương thức thanh toán →",
-                        onClick = onProceedToPayment
+                        enabled = draft.selectedSlots.isNotEmpty(),
+                        onClick = { onProceedToPayment(draft.finalAmount) }
                     )
                 }
             }
@@ -394,7 +439,6 @@ fun BookingSummaryScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Booking Info Card
             BadmiCard {
                 Text(
                     text = "Thông tin sân & lịch hẹn",
@@ -408,12 +452,58 @@ fun BookingSummaryScreen(
 
                 InfoRow(label = "Địa điểm", value = court.name)
                 InfoRow(label = "Địa chỉ", value = court.address)
-                InfoRow(label = "Sân đấu", value = "Sân 02 (Thảm tiêu chuẩn BWF)")
-                InfoRow(label = "Thời gian", value = "18:00 - 20:00 ($selectedHours tiếng)")
-                InfoRow(label = "Ngày chơi", value = "Thứ Tư, 22/10/2026")
+                InfoRow(label = "Sân đấu", value = "${draft.courtNumber} (${court.surfaceType})")
+                InfoRow(label = "Thời gian", value = timeLabel)
+                InfoRow(label = "Ngày chơi", value = draft.dateLabel)
             }
 
-            // Customer Contact
+            // Real-world Add-ons Card
+            BadmiCard {
+                Text(
+                    text = "Dịch vụ thuê thêm tại sân (Tùy chọn)",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BadmiTextPrimary
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                addOns.forEach { item ->
+                    val checked = draft.addOnIds.contains(item.id)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { BadmiData.toggleBookingDraftAddOn(item.id) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { BadmiData.toggleBookingDraftAddOn(item.id) },
+                            colors = CheckboxDefaults.colors(checkedColor = BadmiPrimary)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BadmiTextPrimary)
+                            Text(item.subtitle, fontSize = 11.sp, color = BadmiTextSecondary)
+                        }
+                        Text(
+                            text = "+${formatCurrency(item.price)}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BadmiPrimary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = draft.playerNote,
+                    onValueChange = { BadmiData.updateBookingDraftNote(it) },
+                    label = { Text("Ghi chú cho chủ sân (VD: mượn bảng điểm, giữ xe ô tô...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+
             BadmiCard {
                 Text(
                     text = "Thông tin người đặt",
@@ -425,13 +515,12 @@ fun BookingSummaryScreen(
                 HorizontalDivider(color = BadmiBorderLight)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                InfoRow(label = "Họ tên", value = "Nguyễn Minh")
-                InfoRow(label = "Số điện thoại", value = "0908 190 228")
-                InfoRow(label = "Email", value = "minh.badmi@gmail.com")
+                InfoRow(label = "Họ tên", value = user.name)
+                InfoRow(label = "Số điện thoại", value = user.phone)
+                InfoRow(label = "Điểm thưởng nhận thêm", value = "+${draft.selectedSlots.size.coerceAtLeast(1) * 10} điểm ⭐", valueColor = BadmiPrimary)
             }
 
-            // Voucher Card
-            BadmiCard {
+            BadmiCard(onClick = { showVoucherSheet = true }) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -446,22 +535,25 @@ fun BookingSummaryScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Mã giảm giá BADMI20K",
+                            text = if (draft.voucherCode != null) "Mã giảm giá ${draft.voucherCode}" else "Chọn / Nhập mã ưu đãi",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BadmiTextPrimary
                         )
                     }
-                    Text(
-                        text = "-20.000 đ",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BadmiPrimary
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (draft.discountAmount > 0) "-${formatCurrency(draft.discountAmount)}" else "Chọn mã",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BadmiPrimary
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = BadmiTextMuted, modifier = Modifier.size(16.dp))
+                    }
                 }
             }
 
-            // Price Details
             BadmiCard {
                 Text(
                     text = "Chi tiết thanh toán",
@@ -473,18 +565,140 @@ fun BookingSummaryScreen(
                 HorizontalDivider(color = BadmiBorderLight)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                InfoRow(label = "Tiền thuê sân ($selectedHours giờ)", value = formatCurrency(rawAmount))
-                InfoRow(label = "Phí dịch vụ", value = "Miễn phí")
-                InfoRow(label = "Khuyến mãi voucher", value = "-${formatCurrency(discount)}", valueColor = BadmiPrimary)
+                InfoRow(label = "Tiền thuê sân (${draft.selectedSlots.size} giờ)", value = formatCurrency(draft.rawAmount))
+                if (draft.addOnAmount > 0) {
+                    InfoRow(label = "Dịch vụ thuê thêm", value = formatCurrency(draft.addOnAmount))
+                }
+                InfoRow(label = "Phí giữ chỗ hệ thống", value = "Miễn phí")
+                InfoRow(
+                    label = "Khuyến mãi voucher",
+                    value = if (draft.discountAmount > 0) "-${formatCurrency(draft.discountAmount)}" else "0 đ",
+                    valueColor = BadmiPrimary
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 HorizontalDivider(color = BadmiBorderLight)
                 Spacer(modifier = Modifier.height(8.dp))
                 InfoRow(
                     label = "Tổng cộng",
-                    value = formatCurrency(finalTotal),
+                    value = formatCurrency(draft.finalAmount),
                     isBold = true,
                     valueColor = BadmiPrimary
                 )
+            }
+        }
+    }
+
+    if (showVoucherSheet) {
+        var promoInput by remember { mutableStateOf("") }
+        var promoError by remember { mutableStateOf<String?>(null) }
+
+        ModalBottomSheet(
+            onDismissRequest = { showVoucherSheet = false },
+            containerColor = BadmiSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Chọn hoặc nhập mã ưu đãi đặt sân", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = promoInput,
+                        onValueChange = {
+                            promoInput = it
+                            promoError = null
+                        },
+                        placeholder = { Text("Nhập mã (VD: TANTHU30K, CLB40K)", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    Button(
+                        onClick = {
+                            BadmiData.claimPromoCode(promoInput)
+                                .onSuccess { claimed ->
+                                    if (claimed.isValidFor(draft.grossAmount, "BOOKING")) {
+                                        BadmiData.applyVoucherToDraft(claimed)
+                                        Toast.makeText(context, "Đã áp mã ${claimed.code}!", Toast.LENGTH_SHORT).show()
+                                        showVoucherSheet = false
+                                    } else {
+                                        promoError = "Đã lưu mã ${claimed.code}, nhưng đơn tối thiểu cần ${formatCurrency(claimed.minSpend)}."
+                                    }
+                                }
+                                .onFailure { promoError = it.message }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
+                    ) {
+                        Text("Áp dụng")
+                    }
+                }
+                if (promoError != null) {
+                    Text(promoError!!, color = BadmiDanger, fontSize = 12.sp)
+                }
+
+                BadmiData.sampleVouchers.forEach { v ->
+                    val eligible = v.isValidFor(draft.grossAmount, "BOOKING")
+                    BadmiCard(
+                        onClick = if (eligible) {
+                            {
+                                BadmiData.selectVoucher(v.code)
+                                BadmiData.applyVoucherToDraft(v)
+                                showVoucherSheet = false
+                            }
+                        } else null
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    BadmiBadge(text = v.code)
+                                    BadmiBadge(
+                                        text = "Còn ${v.remainingUses} lượt",
+                                        containerColor = BadmiSurfaceVariant,
+                                        contentColor = BadmiTextSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(v.title, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
+                                Text(
+                                    text = when {
+                                        v.remainingUses <= 0 -> "Đã hết lượt sử dụng"
+                                        v.scope == "SHOP" -> "Chỉ áp dụng cho đơn hàng BadmiStore"
+                                        eligible -> "Đủ điều kiện áp dụng ngay"
+                                        else -> "Cần đơn tối thiểu ${formatCurrency(v.minSpend)}"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (eligible) BadmiPrimary else BadmiDanger
+                                )
+                            }
+                            Text(
+                                text = "-${formatCurrency(v.discountAmount)}",
+                                fontWeight = FontWeight.Bold,
+                                color = if (eligible) BadmiPrimary else BadmiTextMuted
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        BadmiData.applyVoucherToDraft(null)
+                        showVoucherSheet = false
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Không dùng mã giảm giá", color = BadmiTextSecondary)
+                }
             }
         }
     }

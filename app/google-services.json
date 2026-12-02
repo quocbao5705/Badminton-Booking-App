@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "341598507800",
+    "project_id": "badmispot",
+    "storage_bucket": "badmispot.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:341598507800:android:e056b52ca9050fd3e0846d",
+        "android_client_info": {
+          "package_name": "com.example.badmintonbookingapp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "341598507800-c6bdir4fqfnfv2vlgtr1gt2f36tbctsr.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.badmintonbookingapp",
+            "certificate_hash": "ab0edba5794e223e2c2876240b438ccad761a8ea"
+          }
+        },
+        {
+          "client_id": "341598507800-2u696i56k8otnk6p6m2tde55271a0q9d.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD-VMotk28zuZxBEM9IpsR-LQWdghd8ogE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "341598507800-2u696i56k8otnk6p6m2tde55271a0q9d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

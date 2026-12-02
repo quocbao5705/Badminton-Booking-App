@@ -1,0 +1,562 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (BadmiSpot)
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (Firebase Auth UID)
+    // Fields:
+    //   - id: string (required, immutable, == userId)
+    //   - name: string (required, 1..100)
+    //   - phone: string (required, 0..30)
+    //   - email: string (required, 0..120)
+    //   - role: string (required, 'PLAYER' | 'MANAGER')
+    //   - skillLevel: string (required, 0..60)
+    //   - matchesPlayed: int (required, 0..100000)
+    //   - hoursPlayed: int (required, 0..100000)
+    //   - punctualityRate: int (required, 0..100)
+    //   - handedness: string (required, 0..50)
+    //   - playStyle: string (required, 0..100)
+    //   - address: string (required, 0..250)
+    //   - loyaltyPoints: int (required, 0..10000000)
+    //   - favoriteCourtIds: list (required, max 100 items)
+    //   - isEmailVerified: bool (required)
+    //   - authProvider: string (required, 'google' | 'email' | 'demo_phone')
+    //
+    // Collection: courts
+    // Document ID: {courtId}
+    // Fields: id, name, tag, address, district, distanceKm, rating, reviewCount,
+    //         pricePerHour, openingHours, totalCourts, surfaceType, amenities,
+    //         imageRes, latitude, longitude, hasCoach, phoneNumber
+    //
+    // Collection: court_reviews
+    // Document ID: {reviewId}
+    // Fields: id, courtId, authorId, authorName, rating, comment, createdAt, createdAtMillis
+    //
+    // Collection: booked_slots
+    // Document ID: {slotDocId}
+    // Fields: slotKey, courtId, courtNumber, dateKey, timeSlot, bookingId, userId
+    //
+    // Collection: bookings
+    // Document ID: {bookingId}
+    // Fields: id, userId, bookingCode, courtId, courtName, courtNumber, address,
+    //         date, dateKey, timeSlot, durationHours, totalPrice, status, qrCode,
+    //         paymentMethod, paymentStatus, voucherCode, discountAmount, cancelReason,
+    //         extrasSummary, playerNote, checkedInAt, customerName, customerPhone,
+    //         createdAtMillis
+    //
+    // Collection: orders
+    // Document ID: {orderId}
+    // Fields: id, userId, orderCode, itemsSummary, totalItems, subtotal, shippingFee,
+    //         discountAmount, totalPrice, paymentMethod, shippingAddress, receiverName,
+    //         receiverPhone, status, createdAt, voucherCode, cancelReason, createdAtMillis
+    //
+    // Collection: matches
+    // Document ID: {matchId}
+    // Fields: id, title, courtName, address, date, time, format, skillLevel,
+    //         currentPlayers, maxPlayers, feePerPlayer, hostId, hostName, description,
+    //         status, participants, participantIds, ratedByUserIds, startEpochMillis,
+    //         createdAtMillis
+    //
+    // Collection: match_messages
+    // Document ID: {msgId}
+    // Fields: id, matchId, senderId, senderName, message, timeText, createdAtMillis
+    //
+    // Collection: match_ratings
+    // Document ID: {ratingId}
+    // Fields: matchId, userId, rating, comment, tags
+    //
+    // Collection: vouchers
+    // Document ID: {code}
+    // Fields: code, title, discountText, discountAmount, minSpend, expiryDate,
+    //         scope, remainingUses
+    //
+    // Collection: notifications
+    // Document ID: {notifId}
+    // Fields: id, userId, title, message, timeAgo, category, isRead, createdAtMillis
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Global Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isManager() {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'MANAGER';
+    }
+
+    function isDemoAdminEmail() {
+      return isSignedIn() && request.auth.token.email == 'admin@badmispot.vn';
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalNullableString(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isValidIntRange(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
+    }
+
+    function isValidListSize(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      let allowed = [
+        'id', 'name', 'phone', 'email', 'role', 'skillLevel',
+        'matchesPlayed', 'hoursPlayed', 'punctualityRate', 'handedness',
+        'playStyle', 'address', 'loyaltyPoints', 'favoriteCourtIds',
+        'isEmailVerified', 'authProvider'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             data.id == userId &&
+             isValidString(data.name, 1, 100) &&
+             isValidString(data.phone, 0, 30) &&
+             isValidString(data.email, 0, 120) &&
+             data.role in ['PLAYER', 'MANAGER'] &&
+             isValidString(data.skillLevel, 0, 60) &&
+             isValidIntRange(data.matchesPlayed, 0, 100000) &&
+             isValidIntRange(data.hoursPlayed, 0, 100000) &&
+             isValidIntRange(data.punctualityRate, 0, 100) &&
+             isValidString(data.handedness, 0, 50) &&
+             isValidString(data.playStyle, 0, 100) &&
+             isValidString(data.address, 0, 250) &&
+             isValidIntRange(data.loyaltyPoints, 0, 10000000) &&
+             isValidListSize(data.favoriteCourtIds, 100) &&
+             data.isEmailVerified is bool &&
+             data.authProvider in ['google', 'email', 'demo_phone'];
+    }
+
+    function isValidCourt(data) {
+      let allowed = [
+        'id', 'name', 'tag', 'address', 'district', 'distanceKm',
+        'rating', 'reviewCount', 'pricePerHour', 'openingHours',
+        'totalCourts', 'surfaceType', 'amenities', 'imageRes',
+        'latitude', 'longitude', 'hasCoach', 'phoneNumber'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.name, 1, 150) &&
+             isValidString(data.tag, 0, 60) &&
+             isValidString(data.address, 0, 300) &&
+             isValidString(data.district, 0, 80) &&
+             isValidNumberRange(data.distanceKm, 0, 1000) &&
+             isValidNumberRange(data.rating, 0, 5) &&
+             isValidIntRange(data.reviewCount, 0, 1000000) &&
+             isValidIntRange(data.pricePerHour, 0, 10000000) &&
+             isValidString(data.openingHours, 0, 60) &&
+             isValidIntRange(data.totalCourts, 1, 200) &&
+             isValidString(data.surfaceType, 0, 100) &&
+             isValidListSize(data.amenities, 30) &&
+             isValidString(data.imageRes, 0, 200) &&
+             isValidNumberRange(data.latitude, -90, 90) &&
+             isValidNumberRange(data.longitude, -180, 180) &&
+             data.hasCoach is bool &&
+             isValidString(data.phoneNumber, 0, 30);
+    }
+
+    function isValidCourtReview(data) {
+      let allowed = [
+        'id', 'courtId', 'authorId', 'authorName',
+        'rating', 'comment', 'createdAt', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.courtId, 1, 100) &&
+             isValidString(data.authorId, 1, 128) &&
+             isValidString(data.authorName, 1, 100) &&
+             isValidNumberRange(data.rating, 0, 5) &&
+             isValidString(data.comment, 0, 1000) &&
+             isValidString(data.createdAt, 0, 60) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0;
+    }
+
+    function isValidBookedSlot(data) {
+      let allowed = [
+        'slotKey', 'courtId', 'courtNumber', 'dateKey',
+        'timeSlot', 'bookingId', 'userId'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.slotKey, 1, 200) &&
+             isValidString(data.courtId, 1, 100) &&
+             isValidString(data.courtNumber, 1, 50) &&
+             isValidString(data.dateKey, 1, 30) &&
+             isValidString(data.timeSlot, 1, 30) &&
+             isValidString(data.bookingId, 1, 100) &&
+             isValidString(data.userId, 1, 128);
+    }
+
+    function isValidBooking(data) {
+      let allowed = [
+        'id', 'userId', 'bookingCode', 'courtId', 'courtName', 'courtNumber',
+        'address', 'date', 'dateKey', 'timeSlot', 'durationHours', 'totalPrice',
+        'status', 'qrCode', 'paymentMethod', 'paymentStatus', 'voucherCode',
+        'discountAmount', 'cancelReason', 'extrasSummary', 'playerNote',
+        'checkedInAt', 'customerName', 'customerPhone', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.userId, 1, 128) &&
+             isValidString(data.bookingCode, 1, 50) &&
+             isValidString(data.courtId, 1, 100) &&
+             isValidString(data.courtName, 0, 150) &&
+             isValidString(data.courtNumber, 0, 50) &&
+             isValidString(data.address, 0, 300) &&
+             isValidString(data.date, 0, 50) &&
+             isValidString(data.dateKey, 0, 30) &&
+             isValidString(data.timeSlot, 0, 100) &&
+             isValidIntRange(data.durationHours, 1, 24) &&
+             isValidIntRange(data.totalPrice, 0, 100000000) &&
+             data.status in ['Sắp tới', 'Đã hoàn thành', 'Đã hủy'] &&
+             isValidString(data.qrCode, 0, 200) &&
+             isValidString(data.paymentMethod, 0, 100) &&
+             data.paymentStatus in [
+               'Chờ xác nhận chuyển khoản',
+               'Chờ xác nhận CK',
+               'Đã thanh toán',
+               'Chờ thu tại sân',
+               'Đã hoàn tiền 100%',
+               'Đã hủy giữ chỗ'
+             ] &&
+             isValidOptionalNullableString(data.voucherCode, 50) &&
+             isValidIntRange(data.discountAmount, 0, 100000000) &&
+             isValidString(data.cancelReason, 0, 500) &&
+             isValidString(data.extrasSummary, 0, 500) &&
+             isValidString(data.playerNote, 0, 500) &&
+             isValidString(data.checkedInAt, 0, 60) &&
+             isValidString(data.customerName, 0, 100) &&
+             isValidString(data.customerPhone, 0, 30) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0;
+    }
+
+    function isValidOrder(data) {
+      let allowed = [
+        'id', 'userId', 'orderCode', 'itemsSummary', 'totalItems',
+        'subtotal', 'shippingFee', 'discountAmount', 'totalPrice',
+        'paymentMethod', 'shippingAddress', 'receiverName', 'receiverPhone',
+        'status', 'createdAt', 'voucherCode', 'cancelReason', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.userId, 1, 128) &&
+             isValidString(data.orderCode, 1, 50) &&
+             isValidString(data.itemsSummary, 0, 1000) &&
+             isValidIntRange(data.totalItems, 1, 1000) &&
+             isValidIntRange(data.subtotal, 0, 1000000000) &&
+             isValidIntRange(data.shippingFee, 0, 10000000) &&
+             isValidIntRange(data.discountAmount, 0, 1000000000) &&
+             isValidIntRange(data.totalPrice, 0, 1000000000) &&
+             isValidString(data.paymentMethod, 0, 100) &&
+             isValidString(data.shippingAddress, 0, 300) &&
+             isValidString(data.receiverName, 0, 100) &&
+             isValidString(data.receiverPhone, 0, 30) &&
+             data.status in ['Đang chuẩn bị hàng', 'Đang giao hàng', 'Đã giao hàng', 'Đã hủy'] &&
+             isValidString(data.createdAt, 0, 60) &&
+             isValidOptionalNullableString(data.voucherCode, 50) &&
+             isValidString(data.cancelReason, 0, 500) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0;
+    }
+
+    function isValidMatch(data) {
+      let allowed = [
+        'id', 'title', 'courtName', 'address', 'date', 'time', 'format',
+        'skillLevel', 'currentPlayers', 'maxPlayers', 'feePerPlayer',
+        'hostId', 'hostName', 'description', 'status', 'participants',
+        'participantIds', 'ratedByUserIds', 'startEpochMillis', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.title, 1, 150) &&
+             isValidString(data.courtName, 0, 150) &&
+             isValidString(data.address, 0, 300) &&
+             isValidString(data.date, 0, 50) &&
+             isValidString(data.time, 0, 50) &&
+             isValidString(data.format, 0, 50) &&
+             isValidString(data.skillLevel, 0, 60) &&
+             isValidIntRange(data.currentPlayers, 0, 50) &&
+             isValidIntRange(data.maxPlayers, 2, 50) &&
+             isValidIntRange(data.feePerPlayer, 0, 10000000) &&
+             isValidString(data.hostId, 1, 128) &&
+             isValidString(data.hostName, 0, 100) &&
+             isValidString(data.description, 0, 1000) &&
+             data.status in ['Đang tìm người', 'Sắp diễn ra', 'Đã hoàn tất', 'Đã hủy'] &&
+             isValidListSize(data.participants, 50) &&
+             isValidListSize(data.participantIds, 50) &&
+             isValidListSize(data.ratedByUserIds, 50) &&
+             data.startEpochMillis is int && data.startEpochMillis >= 0 &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0;
+    }
+
+    function isValidMatchMessage(data) {
+      let allowed = [
+        'id', 'matchId', 'senderId', 'senderName',
+        'message', 'timeText', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.matchId, 1, 100) &&
+             isValidString(data.senderId, 1, 128) &&
+             isValidString(data.senderName, 1, 100) &&
+             isValidString(data.message, 1, 1000) &&
+             isValidString(data.timeText, 0, 40) &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0;
+    }
+
+    function isValidMatchRating(data) {
+      let allowed = ['matchId', 'userId', 'rating', 'comment', 'tags'];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.matchId, 1, 100) &&
+             isValidString(data.userId, 1, 128) &&
+             isValidNumberRange(data.rating, 0, 5) &&
+             isValidString(data.comment, 0, 1000) &&
+             isValidListSize(data.tags, 20);
+    }
+
+    function isValidVoucher(data, code) {
+      let allowed = [
+        'code', 'title', 'discountText', 'discountAmount',
+        'minSpend', 'expiryDate', 'scope', 'remainingUses'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             data.code == code &&
+             isValidString(data.code, 1, 50) &&
+             isValidString(data.title, 0, 150) &&
+             isValidString(data.discountText, 0, 100) &&
+             isValidIntRange(data.discountAmount, 0, 100000000) &&
+             isValidIntRange(data.minSpend, 0, 100000000) &&
+             isValidString(data.expiryDate, 0, 40) &&
+             data.scope in ['ALL', 'BOOKING', 'SHOP'] &&
+             isValidIntRange(data.remainingUses, 0, 1000000);
+    }
+
+    function isValidNotification(data) {
+      let allowed = [
+        'id', 'userId', 'title', 'message',
+        'timeAgo', 'category', 'isRead', 'createdAtMillis'
+      ];
+      return hasOnlyAllowedFields(allowed) &&
+             hasRequiredFields(allowed) &&
+             isValidString(data.id, 1, 100) &&
+             isValidString(data.userId, 0, 128) &&
+             isValidString(data.title, 1, 150) &&
+             isValidString(data.message, 1, 1000) &&
+             isValidString(data.timeAgo, 0, 50) &&
+             isValidString(data.category, 0, 50) &&
+             data.isRead is bool &&
+             data.createdAtMillis is int && data.createdAtMillis >= 0;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Default deny at root
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Users: Owner can read/create/update own profile; Managers can read all.
+    // Self-escalation of role to 'MANAGER' is blocked unless email is admin@badmispot.vn.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isManager();
+      allow create: if isOwner(userId) &&
+                       isValidUser(request.resource.data, userId) &&
+                       (request.resource.data.role == 'PLAYER' ||
+                        (request.resource.data.role == 'MANAGER' && isDemoAdminEmail()));
+      allow update: if isOwner(userId) &&
+                       isValidUser(request.resource.data, userId) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       (request.resource.data.role == resource.data.role ||
+                        (request.resource.data.role == 'MANAGER' && isDemoAdminEmail()));
+      allow delete: if isManager();
+    }
+
+    // Courts: Publicly readable for browsing/seeding; signed-in users can update
+    // rating/reviewCount when reviewing; Managers can create/update/delete courts.
+    match /courts/{courtId} {
+      allow read: if true;
+      allow create: if isManager() && isValidCourt(request.resource.data);
+      allow update: if isValidCourt(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       (isManager() ||
+                        (isSignedIn() &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'reviewCount'])));
+      allow delete: if isManager();
+    }
+
+    // Court Reviews: Publicly readable; signed-in users can create their own reviews.
+    match /court_reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isSignedIn() &&
+                       isValidCourtReview(request.resource.data) &&
+                       request.resource.data.authorId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && (resource.data.authorId == request.auth.uid || isManager());
+    }
+
+    // Booked Slots: Publicly readable to show occupied slots; signed-in users can
+    // create slot locks for themselves; owner or manager can delete when canceling.
+    match /booked_slots/{slotDocId} {
+      allow read: if true;
+      allow create: if isSignedIn() &&
+                       isValidBookedSlot(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
+    }
+
+    // Bookings: Owner or Manager can read; owner can create; owner or manager can
+    // update status, paymentStatus, cancelReason, and checkedInAt.
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
+      allow create: if isSignedIn() &&
+                       isValidBooking(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidBooking(request.resource.data) &&
+                       (resource.data.userId == request.auth.uid || isManager()) &&
+                       areImmutableFieldsUnchanged([
+                         'id', 'userId', 'bookingCode', 'courtId',
+                         'totalPrice', 'createdAtMillis'
+                       ]) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'status', 'paymentStatus', 'cancelReason', 'checkedInAt'
+                       ]);
+      allow delete: if isManager();
+    }
+
+    // Orders: Owner or Manager can read/update; owner can create.
+    match /orders/{orderId} {
+      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
+      allow create: if isSignedIn() &&
+                       isValidOrder(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidOrder(request.resource.data) &&
+                       (resource.data.userId == request.auth.uid || isManager()) &&
+                       areImmutableFieldsUnchanged([
+                         'id', 'userId', 'orderCode', 'subtotal',
+                         'shippingFee', 'discountAmount', 'totalPrice', 'createdAtMillis'
+                       ]);
+      allow delete: if isManager();
+    }
+
+    // Matches: Signed-in users can read/create; host, manager, or participants
+    // updating join/leave/rate/status fields can update.
+    match /matches/{matchId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidMatch(request.resource.data) &&
+                       request.resource.data.hostId == request.auth.uid;
+      allow update: if isSignedIn() &&
+                       isValidMatch(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['id', 'hostId', 'createdAtMillis']) &&
+                       (resource.data.hostId == request.auth.uid ||
+                        isManager() ||
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                          'currentPlayers', 'status', 'participants',
+                          'participantIds', 'ratedByUserIds'
+                        ]));
+      allow delete: if isSignedIn() && (resource.data.hostId == request.auth.uid || isManager());
+    }
+
+    // Match Messages: Signed-in users can read and create messages as themselves.
+    match /match_messages/{msgId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidMatchMessage(request.resource.data) &&
+                       request.resource.data.senderId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || isManager());
+    }
+
+    // Match Ratings: Signed-in users can read and create ratings as themselves.
+    match /match_ratings/{ratingId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       isValidMatchRating(request.resource.data) &&
+                       request.resource.data.userId == request.auth.uid;
+      allow update: if false;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
+    }
+
+    // Vouchers: Publicly readable; signed-in users can create or update remainingUses.
+    match /vouchers/{code} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidVoucher(request.resource.data, code);
+      allow update: if isSignedIn() &&
+                       isValidVoucher(request.resource.data, code) &&
+                       areImmutableFieldsUnchanged(['code']) &&
+                       (isManager() ||
+                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['remainingUses']));
+      allow delete: if isManager();
+    }
+
+    // Email OTPs: Owner can create/read/update their own 6-digit OTP doc.
+    match /email_otps/{userId} {
+      allow read, create, update: if isOwner(userId);
+      allow delete: if isOwner(userId) || isManager();
+    }
+
+    // Notifications: Signed-in users can read broadcast ('') or their own notifications,
+    // create notifications, and update isRead state.
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() &&
+                     (resource.data.userId == '' || resource.data.userId == request.auth.uid || isManager());
+      allow create: if isSignedIn() && isValidNotification(request.resource.data);
+      allow update: if isSignedIn() &&
+                       isValidNotification(request.resource.data) &&
+                       (resource.data.userId == '' || resource.data.userId == request.auth.uid || isManager()) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isManager();
+    }
+  }
+}

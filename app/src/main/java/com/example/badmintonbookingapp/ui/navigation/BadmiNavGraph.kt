@@ -1,22 +1,18 @@
 package com.example.badmintonbookingapp.ui.navigation
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -28,12 +24,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.compose.ui.draw.clip
 import androidx.navigation.navArgument
-import com.example.badmintonbookingapp.data.BadmiData
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.screens.*
 import com.example.badmintonbookingapp.ui.theme.*
+import com.example.badmintonbookingapp.ui.viewmodel.BadmiViewModel
+import com.example.badmintonbookingapp.ui.viewmodel.LocalBadmiViewModel
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector? = null) {
     // Bottom Nav Tabs
@@ -50,16 +46,20 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     object CourtBookingSlot : Screen("court_booking_slot/{courtId}", "Chọn giờ đặt sân") {
         fun createRoute(courtId: String) = "court_booking_slot/$courtId"
     }
-    object BookingSummary : Screen("booking_summary/{courtId}/{hours}/{amount}", "Xác nhận đặt") {
-        fun createRoute(courtId: String, hours: Int, amount: Int) = "booking_summary/$courtId/$hours/$amount"
+    object BookingSummary : Screen("booking_summary", "Xác nhận đặt")
+    object PaymentMethod : Screen("payment_method/{amount}/{flowType}", "Phương thức thanh toán") {
+        fun createRoute(amount: Int, flowType: String = "booking") = "payment_method/$amount/$flowType"
     }
-    object PaymentMethod : Screen("payment_method/{amount}", "Phương thức thanh toán") {
-        fun createRoute(amount: Int) = "payment_method/$amount"
+    object PaymentQr : Screen("payment_qr/{amount}/{flowType}/{method}", "Thanh toán QR") {
+        fun createRoute(amount: Int, flowType: String, method: String) =
+            "payment_qr/$amount/$flowType/${Uri.encode(method)}"
     }
-    object PaymentQr : Screen("payment_qr/{amount}", "Thanh toán QR") {
-        fun createRoute(amount: Int) = "payment_qr/$amount"
+    object BookingSuccess : Screen("booking_success/{bookingId}", "Đặt sân thành công!") {
+        fun createRoute(bookingId: String) = "booking_success/$bookingId"
     }
-    object BookingSuccess : Screen("booking_success", "Đặt sân thành công!")
+    object OrderSuccess : Screen("order_success/{orderId}", "Đặt hàng thành công!") {
+        fun createRoute(orderId: String) = "order_success/$orderId"
+    }
     object BookingDetailQr : Screen("booking_detail_qr/{bookingId}", "Chi tiết lịch đặt QR") {
         fun createRoute(bookingId: String) = "booking_detail_qr/$bookingId"
     }
@@ -86,8 +86,10 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
         fun createRoute(productId: String) = "product_detail/$productId"
     }
     object Cart : Screen("cart", "Giỏ hàng")
+    object OrderHistory : Screen("order_history", "Đơn hàng BadmiStore")
 
-    // Profile & Extra
+    // Profile, Manager & Extra
+    object ManagerDashboard : Screen("manager_dashboard", "Quản lý Cụm Sân & Check-in")
     object EditProfile : Screen("edit_profile", "Chỉnh sửa hồ sơ")
     object Favorites : Screen("favorites", "Sân yêu thích")
     object Vouchers : Screen("vouchers", "Mã ưu đãi")
@@ -105,13 +107,15 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     object EmptySchedule : Screen("empty_schedule", "Lịch trống")
     object EmptyMatches : Screen("empty_matches", "Trận trống")
     object EmptyCart : Screen("empty_cart", "Giỏ trống")
-    object NoInternet : Screen("no_internet", "Mất kết nối")
+    object NoInternet : Screen("no_internet", "Trạng thái kết nối")
     object DesignSystem : Screen("design_system", "Hệ thống thiết kế · BadmiSpot")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BadmiAppScaffold() {
+fun BadmiAppScaffold(
+    viewModel: BadmiViewModel = LocalBadmiViewModel.current
+) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -129,6 +133,7 @@ fun BadmiAppScaffold() {
     )
 
     val isBottomBarVisible = bottomNavItems.any { it.route == currentRoute }
+    val showDemoFab = viewModel.appSettings.demoInspectorEnabled
 
     Scaffold(
         bottomBar = {
@@ -176,27 +181,29 @@ fun BadmiAppScaffold() {
             }
         },
         floatingActionButton = {
-            // Quick Figma Screen Switcher FAB
-            FloatingActionButton(
-                onClick = { showScreenExplorerSheet = true },
-                containerColor = BadmiPrimaryDark,
-                contentColor = Color.White,
-                shape = CircleShape,
-                modifier = Modifier
-                    .size(48.dp)
-                    .padding(bottom = if (isBottomBarVisible) 60.dp else 0.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DashboardCustomize,
-                    contentDescription = "Figma Screens Menu",
-                    modifier = Modifier.size(24.dp)
-                )
+            if (showDemoFab) {
+                FloatingActionButton(
+                    onClick = { showScreenExplorerSheet = true },
+                    containerColor = BadmiPrimaryDark,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .padding(bottom = if (isBottomBarVisible) 60.dp else 0.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DashboardCustomize,
+                        contentDescription = "Figma Screens Menu",
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
             BadmiNavHost(
                 navController = navController,
+                viewModel = viewModel,
                 onTriggerCancelDialog = { bookingId ->
                     cancelTargetBookingId = bookingId
                     showCancelDialog = true
@@ -207,10 +214,13 @@ fun BadmiAppScaffold() {
                 CancelBookingDialog(
                     bookingId = cancelTargetBookingId,
                     onDismiss = { showCancelDialog = false },
-                    onConfirmCancel = {
-                        BadmiData.cancelBooking(cancelTargetBookingId)
+                    onConfirmCancel = { reason ->
+                        viewModel.cancelBooking(cancelTargetBookingId, reason)
                         showCancelDialog = false
-                        navController.navigate(Screen.Bookings.route)
+                        navController.navigate(Screen.Bookings.route) {
+                            popUpTo(Screen.Home.route) { saveState = true }
+                            launchSingleTop = true
+                        }
                     }
                 )
             }
@@ -236,11 +246,16 @@ fun BadmiAppScaffold() {
 @Composable
 fun BadmiNavHost(
     navController: NavHostController,
+    viewModel: BadmiViewModel = LocalBadmiViewModel.current,
     onTriggerCancelDialog: (String) -> Unit
 ) {
+    val startDestination = remember {
+        if (viewModel.isLoggedIn) Screen.Home.route else Screen.Welcome.route
+    }
+
     NavHost(
         navController = navController,
-        startDestination = Screen.Home.route
+        startDestination = startDestination
     ) {
         // Tab 1: Home
         composable(Screen.Home.route) {
@@ -249,10 +264,25 @@ fun BadmiNavHost(
                 onNavigateToBookingSlot = { id -> navController.navigate(Screen.CourtBookingSlot.createRoute(id)) },
                 onNavigateToMatchDetail = { id -> navController.navigate(Screen.MatchDetail.createRoute(id)) },
                 onNavigateToCreateMatch = { navController.navigate(Screen.CreateMatch.route) },
+                onNavigateToMatches = {
+                    navController.navigate(Screen.Matches.route) {
+                        popUpTo(Screen.Home.route) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
                 onNavigateToNotifications = { navController.navigate(Screen.Notifications.route) },
                 onNavigateToSearch = { navController.navigate(Screen.SearchFilter.route) },
-                onNavigateToShop = { navController.navigate(Screen.Shop.route) },
-                onNavigateToVouchers = { navController.navigate(Screen.Vouchers.route) }
+                onNavigateToSearchResults = { navController.navigate(Screen.SearchResults.route) },
+                onNavigateToShop = {
+                    navController.navigate(Screen.Shop.route) {
+                        popUpTo(Screen.Home.route) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+                onNavigateToVouchers = { navController.navigate(Screen.Vouchers.route) },
+                onNavigateToManagerDashboard = { navController.navigate(Screen.ManagerDashboard.route) }
             )
         }
 
@@ -260,7 +290,8 @@ fun BadmiNavHost(
         composable(Screen.Bookings.route) {
             MyBookingsScreen(
                 onNavigateToDetail = { id -> navController.navigate(Screen.BookingDetailQr.createRoute(id)) },
-                onNavigateToCancel = { id -> onTriggerCancelDialog(id) }
+                onNavigateToCancel = { id -> onTriggerCancelDialog(id) },
+                onNavigateToRebook = { courtId -> navController.navigate(Screen.CourtBookingSlot.createRoute(courtId)) }
             )
         }
 
@@ -285,10 +316,20 @@ fun BadmiNavHost(
             ProfileScreen(
                 onNavigateToEditProfile = { navController.navigate(Screen.EditProfile.route) },
                 onNavigateToFavorites = { navController.navigate(Screen.Favorites.route) },
+                onNavigateToOrders = { navController.navigate(Screen.OrderHistory.route) },
                 onNavigateToVouchers = { navController.navigate(Screen.Vouchers.route) },
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
                 onNavigateToNotifications = { navController.navigate(Screen.Notifications.route) },
-                onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) }
+                onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) },
+                onNavigateToManagerDashboard = { navController.navigate(Screen.ManagerDashboard.route) }
+            )
+        }
+
+        // Manager Dashboard
+        composable(Screen.ManagerDashboard.route) {
+            ManagerDashboardScreen(
+                onBackClick = { navController.popBackStack() },
+                onViewBookingDetail = { id -> navController.navigate(Screen.BookingDetailQr.createRoute(id)) }
             )
         }
 
@@ -313,75 +354,98 @@ fun BadmiNavHost(
             CourtBookingSlotScreen(
                 courtId = courtId,
                 onBackClick = { navController.popBackStack() },
-                onProceedToSummary = { cId, hours, amount ->
-                    navController.navigate(Screen.BookingSummary.createRoute(cId, hours, amount))
-                }
+                onProceedToSummary = { navController.navigate(Screen.BookingSummary.route) }
             )
         }
 
-        composable(
-            route = Screen.BookingSummary.route,
-            arguments = listOf(
-                navArgument("courtId") { type = NavType.StringType },
-                navArgument("hours") { type = NavType.IntType },
-                navArgument("amount") { type = NavType.IntType }
-            )
-        ) { backStackEntry ->
-            val courtId = backStackEntry.arguments?.getString("courtId") ?: "court_1"
-            val hours = backStackEntry.arguments?.getInt("hours") ?: 2
-            val amount = backStackEntry.arguments?.getInt("amount") ?: 240000
+        composable(Screen.BookingSummary.route) {
             BookingSummaryScreen(
-                courtId = courtId,
-                selectedHours = hours,
-                rawAmount = amount,
                 onBackClick = { navController.popBackStack() },
-                onProceedToPayment = {
-                    val finalAmount = (amount - 20000).coerceAtLeast(0)
-                    navController.navigate(Screen.PaymentMethod.createRoute(finalAmount))
+                onProceedToPayment = { finalAmount ->
+                    navController.navigate(Screen.PaymentMethod.createRoute(finalAmount, "booking"))
                 }
             )
         }
 
         composable(
             route = Screen.PaymentMethod.route,
-            arguments = listOf(navArgument("amount") { type = NavType.IntType })
+            arguments = listOf(
+                navArgument("amount") { type = NavType.IntType },
+                navArgument("flowType") { type = NavType.StringType }
+            )
         ) { backStackEntry ->
-            val amount = backStackEntry.arguments?.getInt("amount") ?: 220000
+            val amount = backStackEntry.arguments?.getInt("amount") ?: 0
+            val flowType = backStackEntry.arguments?.getString("flowType") ?: "booking"
             PaymentMethodScreen(
                 totalAmount = amount,
+                flowType = flowType,
                 onBackClick = { navController.popBackStack() },
-                onProceedToQr = { navController.navigate(Screen.PaymentQr.createRoute(amount)) }
+                onProceedToQr = { methodLabel ->
+                    navController.navigate(Screen.PaymentQr.createRoute(amount, flowType, methodLabel))
+                },
+                onCashBookingConfirmed = { bookingId ->
+                    navController.navigate(Screen.BookingSuccess.createRoute(bookingId))
+                },
+                onCodOrderConfirmed = { orderId ->
+                    navController.navigate(Screen.OrderSuccess.createRoute(orderId))
+                }
             )
         }
 
         composable(
             route = Screen.PaymentQr.route,
-            arguments = listOf(navArgument("amount") { type = NavType.IntType })
+            arguments = listOf(
+                navArgument("amount") { type = NavType.IntType },
+                navArgument("flowType") { type = NavType.StringType },
+                navArgument("method") { type = NavType.StringType }
+            )
         ) { backStackEntry ->
-            val amount = backStackEntry.arguments?.getInt("amount") ?: 220000
+            val amount = backStackEntry.arguments?.getInt("amount") ?: 0
+            val flowType = backStackEntry.arguments?.getString("flowType") ?: "booking"
+            val method = Uri.decode(backStackEntry.arguments?.getString("method") ?: "Chuyển khoản VietQR 24/7")
             PaymentQrScreen(
                 amount = amount,
+                methodLabel = method,
+                flowType = flowType,
                 onBackClick = { navController.popBackStack() },
-                onPaymentSuccess = {
-                    BadmiData.addBooking(
-                        courtId = "court_1",
-                        courtName = "BadmiSpot Club Bình Thạnh",
-                        courtNumber = "Sân 02",
-                        address = "182/25 Bạch Đằng, P. 24, Bình Thạnh",
-                        date = "Thứ Tư, 22/10/2026",
-                        timeSlot = "18:00 - 20:00 (2 tiếng)",
-                        durationHours = 2,
-                        totalPrice = amount
-                    )
-                    navController.navigate(Screen.BookingSuccess.route)
+                onBookingConfirmed = { bookingId ->
+                    navController.navigate(Screen.BookingSuccess.createRoute(bookingId))
+                },
+                onOrderConfirmed = { orderId ->
+                    navController.navigate(Screen.OrderSuccess.createRoute(orderId))
                 }
             )
         }
 
-        composable(Screen.BookingSuccess.route) {
+        composable(
+            route = Screen.BookingSuccess.route,
+            arguments = listOf(navArgument("bookingId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val bookingId = backStackEntry.arguments?.getString("bookingId") ?: ""
             BookingSuccessScreen(
-                onViewBookingDetail = {
-                    navController.navigate(Screen.BookingDetailQr.createRoute("bk_1")) {
+                bookingId = bookingId,
+                onViewBookingDetail = { id ->
+                    navController.navigate(Screen.BookingDetailQr.createRoute(id)) {
+                        popUpTo(Screen.Home.route)
+                    }
+                },
+                onBackToHome = {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(Screen.Home.route) { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable(
+            route = Screen.OrderSuccess.route,
+            arguments = listOf(navArgument("orderId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val orderId = backStackEntry.arguments?.getString("orderId") ?: ""
+            OrderSuccessScreen(
+                orderId = orderId,
+                onViewOrders = {
+                    navController.navigate(Screen.OrderHistory.route) {
                         popUpTo(Screen.Home.route)
                     }
                 },
@@ -423,7 +487,11 @@ fun BadmiNavHost(
         composable(Screen.CreateMatch.route) {
             CreateMatchScreen(
                 onBackClick = { navController.popBackStack() },
-                onSubmit = { navController.navigate(Screen.Matches.route) }
+                onSubmit = {
+                    navController.navigate(Screen.Matches.route) {
+                        popUpTo(Screen.Matches.route) { inclusive = true }
+                    }
+                }
             )
         }
 
@@ -463,6 +531,7 @@ fun BadmiNavHost(
                 onBackClick = { navController.popBackStack() },
                 onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) },
                 onNavigateToBookingSlot = { id -> navController.navigate(Screen.CourtBookingSlot.createRoute(id)) },
+                onNavigateToFilter = { navController.navigate(Screen.SearchFilter.route) },
                 onNavigateToMap = { navController.navigate(Screen.CourtMap.route) }
             )
         }
@@ -470,7 +539,8 @@ fun BadmiNavHost(
         composable(Screen.CourtMap.route) {
             CourtMapScreen(
                 onBackClick = { navController.popBackStack() },
-                onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) }
+                onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) },
+                onNavigateToBookingSlot = { id -> navController.navigate(Screen.CourtBookingSlot.createRoute(id)) }
             )
         }
 
@@ -483,15 +553,27 @@ fun BadmiNavHost(
             ProductDetailScreen(
                 productId = productId,
                 onBackClick = { navController.popBackStack() },
-                onAddToCart = { navController.navigate(Screen.Cart.route) }
+                onGoToCart = { navController.navigate(Screen.Cart.route) }
             )
         }
 
         composable(Screen.Cart.route) {
             CartScreen(
                 onBackClick = { navController.popBackStack() },
-                onCheckout = { navController.navigate(Screen.PaymentMethod.createRoute(835000)) }
+                onExploreShop = {
+                    navController.navigate(Screen.Shop.route) {
+                        popUpTo(Screen.Home.route) { saveState = true }
+                        launchSingleTop = true
+                    }
+                },
+                onCheckout = { totalAmount ->
+                    navController.navigate(Screen.PaymentMethod.createRoute(totalAmount, "shop"))
+                }
             )
+        }
+
+        composable(Screen.OrderHistory.route) {
+            OrderHistoryScreen(onBackClick = { navController.popBackStack() })
         }
 
         // Profile Sub-screens
@@ -505,7 +587,8 @@ fun BadmiNavHost(
         composable(Screen.Favorites.route) {
             FavoritesScreen(
                 onBackClick = { navController.popBackStack() },
-                onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) }
+                onNavigateToCourtDetail = { id -> navController.navigate(Screen.CourtDetail.createRoute(id)) },
+                onNavigateToBookingSlot = { id -> navController.navigate(Screen.CourtBookingSlot.createRoute(id)) }
             )
         }
 
@@ -520,21 +603,29 @@ fun BadmiNavHost(
         composable(Screen.Settings.route) {
             SettingsScreen(
                 onBackClick = { navController.popBackStack() },
-                onLogout = { navController.navigate(Screen.Welcome.route) }
+                onLogout = {
+                    navController.navigate(Screen.Welcome.route) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
             )
         }
 
         // Auth & Onboarding Flow
         composable(Screen.Welcome.route) {
             WelcomeScreen(
-                onGetStarted = { navController.navigate(Screen.SkillAssessment.route) },
+                onGetStarted = { navController.navigate(Screen.Register.route) },
                 onLoginClick = { navController.navigate(Screen.Login.route) }
             )
         }
 
         composable(Screen.Login.route) {
             LoginScreen(
-                onLoginSuccess = { navController.navigate(Screen.Home.route) },
+                onLoginSuccess = {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                },
                 onNavigateToRegister = { navController.navigate(Screen.Register.route) },
                 onBackClick = { navController.popBackStack() }
             )
@@ -556,7 +647,11 @@ fun BadmiNavHost(
 
         composable(Screen.SkillAssessment.route) {
             SkillAssessmentScreen(
-                onComplete = { navController.navigate(Screen.Home.route) }
+                onComplete = {
+                    navController.navigate(Screen.Home.route) {
+                        popUpTo(0) { inclusive = true }
+                    }
+                }
             )
         }
 
@@ -579,25 +674,24 @@ fun BadmiNavHost(
     }
 }
 
-/**
- * Quick drawer to jump to any screen shown in Figma
- */
 @Composable
 fun FigmaScreensExplorer(
     onSelectScreen: (String) -> Unit
 ) {
     val figmaScreenCategories = listOf(
-        Pair("1. Hệ thống thiết kế", listOf(
-            Pair("Bảng tổng hợp UI · BadmiSpot", Screen.DesignSystem.route)
+        Pair("1. Hệ thống thiết kế & Quản trị", listOf(
+            Pair("Bảng tổng hợp UI · BadmiSpot", Screen.DesignSystem.route),
+            Pair("Quầy Lễ tân & Quản lý Sân (Check-in QR)", Screen.ManagerDashboard.route),
+            Pair("Kiểm tra kết nối Offline/Online", Screen.NoInternet.route)
         )),
         Pair("2. Đặt sân & Thanh toán", listOf(
             Pair("Trang chủ", Screen.Home.route),
             Pair("Chi tiết sân", Screen.CourtDetail.createRoute("court_1")),
             Pair("Chọn giờ & Khung giờ đặt", Screen.CourtBookingSlot.createRoute("court_1")),
-            Pair("Xác nhận đặt sân", Screen.BookingSummary.createRoute("court_1", 2, 240000)),
-            Pair("Phương thức thanh toán", Screen.PaymentMethod.createRoute(220000)),
-            Pair("Thanh toán QR", Screen.PaymentQr.createRoute(220000)),
-            Pair("Đặt sân thành công!", Screen.BookingSuccess.route),
+            Pair("Xác nhận đặt sân & Thuê thêm", Screen.BookingSummary.route),
+            Pair("Phương thức thanh toán", Screen.PaymentMethod.createRoute(220000, "booking")),
+            Pair("Thanh toán VietQR Napas", Screen.PaymentQr.createRoute(220000, "booking", "VietQR")),
+            Pair("Đặt sân thành công!", Screen.BookingSuccess.createRoute("bk_1")),
             Pair("Lịch hẹn ra sân", Screen.Bookings.route),
             Pair("Chi tiết lịch đặt (QR Check-in)", Screen.BookingDetailQr.createRoute("bk_1"))
         )),
@@ -605,39 +699,34 @@ fun FigmaScreensExplorer(
             Pair("Danh sách ghép trận", Screen.Matches.route),
             Pair("Chi tiết trận đấu", Screen.MatchDetail.createRoute("match_1")),
             Pair("Tạo trận đấu", Screen.CreateMatch.route),
-            Pair("Phòng chờ trận đấu (02:15:30)", Screen.MatchWaitingRoom.createRoute("match_1")),
+            Pair("Phòng chờ trận đấu & Chat", Screen.MatchWaitingRoom.createRoute("match_1")),
             Pair("Đánh giá trận đấu", Screen.MatchRating.createRoute("match_1"))
         )),
         Pair("4. Tìm kiếm & Bản đồ", listOf(
-            Pair("Tìm kiếm & Lọc", Screen.SearchFilter.route),
-            Pair("Kết quả tìm kiếm (24 sân)", Screen.SearchResults.route),
+            Pair("Tìm kiếm & Lọc nâng cao", Screen.SearchFilter.route),
+            Pair("Kết quả tìm kiếm", Screen.SearchResults.route),
             Pair("Bản đồ sân trực quan", Screen.CourtMap.route)
         )),
         Pair("5. Cửa hàng BadmiStore", listOf(
             Pair("Cửa hàng dụng cụ", Screen.Shop.route),
-            Pair("Chi tiết sản phẩm (Vợt 88D)", Screen.ProductDetail.createRoute("prod_1")),
-            Pair("Giỏ hàng", Screen.Cart.route)
+            Pair("Chi tiết sản phẩm", Screen.ProductDetail.createRoute("prod_1")),
+            Pair("Giỏ hàng & Voucher", Screen.Cart.route),
+            Pair("Lịch sử đơn hàng", Screen.OrderHistory.route)
         )),
         Pair("6. Hồ sơ & Tiện ích", listOf(
-            Pair("Hồ sơ cá nhân (Minh)", Screen.Profile.route),
+            Pair("Hồ sơ cá nhân", Screen.Profile.route),
             Pair("Chỉnh sửa hồ sơ", Screen.EditProfile.route),
             Pair("Sân yêu thích", Screen.Favorites.route),
-            Pair("Mã giảm giá", Screen.Vouchers.route),
+            Pair("Ví mã giảm giá", Screen.Vouchers.route),
             Pair("Thông báo", Screen.Notifications.route),
-            Pair("Cài đặt", Screen.Settings.route)
+            Pair("Cài đặt & Đa tài khoản", Screen.Settings.route)
         )),
         Pair("7. Đăng nhập & Khởi tạo", listOf(
             Pair("Chào mừng / Onboarding", Screen.Welcome.route),
             Pair("Đăng nhập", Screen.Login.route),
             Pair("Đăng ký", Screen.Register.route),
-            Pair("Xác nhận OTP", Screen.Otp.route),
+            Pair("Xác nhận OTP SMS", Screen.Otp.route),
             Pair("Khảo sát trình độ", Screen.SkillAssessment.route)
-        )),
-        Pair("8. Trạng thái rỗng & Hệ thống", listOf(
-            Pair("Lịch hẹn trống", Screen.EmptySchedule.route),
-            Pair("Trận đấu trống", Screen.EmptyMatches.route),
-            Pair("Giỏ hàng trống", Screen.EmptyCart.route),
-            Pair("Mất kết nối mạng", Screen.NoInternet.route)
         ))
     )
 
@@ -654,7 +743,7 @@ fun FigmaScreensExplorer(
         ) {
             Column {
                 Text(
-                    text = "Bản đồ 30+ Màn hình Figma",
+                    text = "Bản đồ Màn hình Demo",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = BadmiTextPrimary
@@ -665,7 +754,7 @@ fun FigmaScreensExplorer(
                     color = BadmiTextSecondary
                 )
             }
-            BadmiBadge(text = "BadmiSpot UI")
+            BadmiBadge(text = "33 Screens")
         }
 
         Spacer(modifier = Modifier.height(14.dp))

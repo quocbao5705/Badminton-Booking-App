@@ -2,6 +2,11 @@ package com.example.badmintonbookingapp.data
 
 import com.example.badmintonbookingapp.model.CourtFilterCriteria
 import com.example.badmintonbookingapp.model.CourtSortOption
+import com.example.badmintonbookingapp.ui.components.BadmiQrEncoder
+import com.example.badmintonbookingapp.ui.viewmodel.BadmiViewModel
+import com.example.badmintonbookingapp.util.BadmiLocationHelper
+import com.example.badmintonbookingapp.util.UserLocationState
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,175 +22,291 @@ class BadmiRepositoryTest {
     }
 
     @Test
-    fun testInitialDataLoadedCorrectly() {
+    fun testInitialDataAndCourtImagesPresent() {
         val user = BadmiData.sampleUser
         assertEquals("Minh", user.name)
         assertTrue(BadmiData.sampleCourts.isNotEmpty())
-        assertTrue(BadmiData.sampleMatches.isNotEmpty())
-        assertTrue(BadmiData.sampleProducts.isNotEmpty())
+        assertTrue(BadmiData.sampleCourts.all { it.imageRes.isNotBlank() })
+        assertTrue(BadmiData.sampleProducts.all { it.imageRes.isNotBlank() })
     }
 
     @Test
-    fun testUserProfileUpdate() {
-        val updated = BadmiData.updateUserProfile(
-            name = "Nguyễn Văn Minh",
-            phone = "0987654321",
-            email = "minh.new@gmail.com",
-            skillLevel = "Khá (B)",
-            playStyle = "Tấn công",
-            handedness = "Tay trái"
+    fun testMultiUserAuthLoginRegisterAndManagerRole() {
+        assertFalse(BadmiData.isLoggedIn)
+
+        // Wrong password fails
+        assertTrue(BadmiData.login("0908190228", "wrongpass").isFailure)
+
+        // Login as Player Minh
+        val playerLogin = BadmiData.login("0908 190 228", "123456")
+        assertTrue(playerLogin.isSuccess)
+        assertFalse(BadmiData.sampleUser.isManager)
+
+        // Login as Court Manager
+        val managerLogin = BadmiData.login("admin@badmispot.vn", "123456")
+        assertTrue(managerLogin.isSuccess)
+        assertTrue(BadmiData.sampleUser.isManager)
+
+        BadmiData.logout()
+        assertFalse(BadmiData.isLoggedIn)
+
+        // Duplicate phone registration rejected
+        val dupReg = BadmiData.startRegistration("Người Trùng", "0908190228", "secret123")
+        assertTrue(dupReg.isFailure)
+
+        // New user registration preserves Minh & Manager accounts
+        val regRes = BadmiData.startRegistration("Trần Quốc Bảo", "0912345678", "secret123")
+        assertTrue(regRes.isSuccess)
+        val dynamicOtp = BadmiData.currentOtpCode
+        assertEquals(4, dynamicOtp.length)
+        assertTrue(BadmiData.verifyOtp(dynamicOtp).isSuccess)
+        BadmiData.completeOnboarding("Khá (B)")
+
+        assertEquals("Trần Quốc Bảo", BadmiData.sampleUser.name)
+        assertEquals(3, BadmiData.getAllRegisteredUsers().size)
+
+        // Original Minh account still intact and login-able
+        assertTrue(BadmiData.login("0908 190 228", "123456").isSuccess)
+        assertEquals("Minh", BadmiData.sampleUser.name)
+    }
+
+    @Test
+    fun testBookingDraftAddOnsSlotLockCancelReleaseAndManagerCheckIn() {
+        val viewModel = BadmiViewModel()
+        val court = BadmiData.sampleCourts.first()
+        val dateKey = "2027-06-15"
+
+        BadmiData.prepareBookingDraft(
+            court = court,
+            courtNumber = "Sân 03",
+            dateLabel = "Thứ Ba, 15/06/2027",
+            dateKey = dateKey,
+            selectedSlots = listOf("17:00 - 18:00", "18:00 - 19:00"),
+            rawAmount = 240000
         )
-        assertEquals("Nguyễn Văn Minh", updated.name)
-        assertEquals("0987654321", updated.phone)
-        assertEquals("Tay trái", updated.handedness)
-        assertEquals("Nguyễn Văn Minh", BadmiData.sampleUser.name)
+        assertEquals(220000, viewModel.bookingDraft.finalAmount) // BADMI20K (-20k)
+
+        // Toggle racket rental (+40k) & player note
+        viewModel.toggleDraftAddOn("addon_racket")
+        viewModel.updateDraftNote("Nhờ bật đèn sớm 10 phút")
+        assertEquals(40000, viewModel.bookingDraft.addOnAmount)
+        assertEquals(260000, viewModel.bookingDraft.finalAmount)
+
+        // Confirm cash-at-counter booking
+        val cashBooking = viewModel.confirmDraftBooking("Thanh toán tại quầy lễ tân sân")
+        assertEquals("Chờ thu tại sân", cashBooking.paymentStatus)
+        assertTrue(cashBooking.extrasSummary.contains("vợt"))
+        assertEquals("Nhờ bật đèn sớm 10 phút", cashBooking.playerNote)
+        assertTrue(BadmiRepository.isSlotBooked(court.id, "Sân 03", dateKey, "17:00 - 18:00"))
+
+        // Double-booking conflict rejected
+        var conflictCaught = false
+        try {
+            BadmiRepository.addBooking(
+                courtId = court.id,
+                courtNumber = "Sân 03",
+                date = "Thứ Ba, 15/06/2027",
+                timeSlot = "17:00 - 18:00",
+                durationHours = 1,
+                totalPrice = 120000,
+                dateKey = dateKey,
+                selectedSlotTimes = listOf("17:00 - 18:00")
+            )
+        } catch (_: IllegalArgumentException) {
+            conflictCaught = true
+        }
+        assertTrue(conflictCaught)
+
+        // Manager checks in via booking code
+        val checkInRes = viewModel.checkInByCodeOrQr(cashBooking.bookingCode)
+        assertTrue(checkInRes.isSuccess)
+        assertEquals("Đã hoàn thành", checkInRes.getOrNull()?.status)
+        assertEquals("Đã thanh toán", checkInRes.getOrNull()?.paymentStatus)
+
+        // Duplicate check-in rejected
+        assertTrue(viewModel.checkInByCodeOrQr(cashBooking.bookingCode).isFailure)
+
+        // Cancel another booking releases its slot in memory
+        val bk2 = BadmiRepository.addBooking(
+            courtId = court.id,
+            courtNumber = "Sân 04",
+            date = "Thứ Ba, 15/06/2027",
+            timeSlot = "19:00 - 20:00",
+            durationHours = 1,
+            totalPrice = 120000,
+            dateKey = dateKey,
+            selectedSlotTimes = listOf("19:00 - 20:00")
+        )
+        assertTrue(BadmiRepository.isSlotBooked(court.id, "Sân 04", dateKey, "19:00 - 20:00"))
+        assertTrue(BadmiData.cancelBooking(bk2.id, "Đổi lịch"))
+        assertFalse(BadmiRepository.isSlotBooked(court.id, "Sân 04", dateKey, "19:00 - 20:00"))
+        assertEquals("Đã hoàn tiền 100%", BadmiData.getBookingById(bk2.id)?.paymentStatus)
     }
 
     @Test
-    fun testCourtFavoriteToggle() {
-        val courtId = "court_1"
-        val initialFavorite = BadmiData.sampleCourts.find { it.id == courtId }?.isFavorite ?: false
-        val newFavorite = BadmiData.toggleFavorite(courtId)
-        assertEquals(newFavorite, !initialFavorite)
-        val updatedCourt = BadmiData.sampleCourts.find { it.id == courtId }
-        assertEquals(newFavorite, updatedCourt?.isFavorite)
+    fun testMatchAccessControlJoinChatAndRate() {
+        // Unjoined match_1 cannot be rated or accessed by Minh initially
+        assertFalse(BadmiData.canAccessMatchRoom("match_1"))
+        assertFalse(BadmiData.rateMatch("match_1", 5.0, "Chưa tham gia"))
+
+        // Join match_1 unlocks waiting room & rating
+        assertTrue(BadmiData.joinMatch("match_1"))
+        assertTrue(BadmiData.canAccessMatchRoom("match_1"))
+        assertNotNull(BadmiData.sendMatchMessage("match_1", "Mình tới sân rồi nhé!"))
+        assertTrue(BadmiData.rateMatch("match_1", 5.0, "Trận rất vui!"))
     }
 
     @Test
-    fun testCourtSearchAndSort() {
+    fun testMultiVariantCartAndOrderLifecycle() {
+        val shoe = BadmiData.sampleProducts.first { it.category == "Giày cầu lông" }
+        BadmiData.clearCart()
+
+        BadmiData.addToCart(shoe, quantity = 1, selectedWeight = "Size 41")
+        BadmiData.addToCart(shoe, quantity = 2, selectedWeight = "Size 42")
+        assertEquals(2, BadmiData.sampleCart.size)
+
+        // Updating Size 42 does not touch Size 41
+        BadmiData.updateCartQuantity(shoe.id, newQuantity = 3, selectedWeight = "Size 42")
+        assertEquals(1, BadmiData.sampleCart.first { it.selectedWeight == "Size 41" }.quantity)
+        assertEquals(3, BadmiData.sampleCart.first { it.selectedWeight == "Size 42" }.quantity)
+
+        // Removing Size 41 leaves Size 42 intact
+        BadmiData.removeFromCart(shoe.id, selectedWeight = "Size 41")
+        assertEquals(1, BadmiData.sampleCart.size)
+        assertEquals("Size 42", BadmiData.sampleCart.first().selectedWeight)
+
+        // Confirm COD shop order & test manager advancement / cancellation
+        val order = BadmiData.confirmShopOrder("Thanh toán khi nhận hàng (COD)")
+        assertEquals(0, BadmiData.sampleCart.size)
+        assertTrue(order.canBeCanceled)
+        assertTrue(BadmiData.advanceOrderStatus(order.id))
+        assertEquals("Đang giao hàng", BadmiData.getOrderById(order.id)?.status)
+        assertFalse(BadmiData.getOrderById(order.id)!!.canBeCanceled)
+    }
+
+    @Test
+    fun testPromoCodeClaimAndVoucherScope() {
+        assertTrue(BadmiData.claimPromoCode("INVALID999").isFailure)
+
+        val claimed = BadmiData.claimPromoCode("tanthu30k")
+        assertTrue(claimed.isSuccess)
+        assertEquals(30000, claimed.getOrNull()?.discountAmount)
+
+        // FREESHIPSP is SHOP-only, so BOOKING scope discount is 0
+        assertEquals(0, BadmiData.calculateDiscount("FREESHIPSP", 300000, "BOOKING"))
+        assertEquals(30000, BadmiData.calculateDiscount("FREESHIPSP", 300000, "SHOP"))
+    }
+
+    @Test
+    fun testCourtSearchFilterAndDistrict() {
         val results = BadmiData.searchCourts(
             CourtFilterCriteria(
-                query = "Bình Thạnh",
-                district = "Tất cả",
+                district = "Bình Thạnh",
                 maxPrice = 200000,
-                sortBy = CourtSortOption.DISTANCE
+                sortBy = CourtSortOption.RATING
             )
         )
         assertTrue(results.isNotEmpty())
-        assertTrue(results.all { it.district.contains("Bình Thạnh") || it.name.contains("Bình Thạnh") || it.address.contains("Bình Thạnh") })
+        assertTrue(results.all { it.district == "Bình Thạnh" })
     }
 
     @Test
-    fun testBookingAddAndCancel() {
-        val initialBookingCount = BadmiData.sampleBookings.size
-        val booking = BadmiData.addBooking(
-            courtId = "court_1",
-            courtName = "Sân Cầu Lông Test",
-            courtNumber = "Sân 01",
-            address = "Test Address",
-            date = "25/10/2026",
-            timeSlot = "19:00 - 21:00",
-            durationHours = 2,
-            totalPrice = 240000
+    fun testVietQrPayloadAndQrMatrixEncoding() {
+        val payload = BadmiQrEncoder.buildVietQrPayload(
+            bankBin = "970422",
+            accountNumber = "1908190228",
+            amount = 220000,
+            description = "BMSP8823"
         )
-        assertNotNull(booking)
-        assertEquals(initialBookingCount + 1, BadmiData.sampleBookings.size)
-        assertEquals("Sắp tới", booking.status)
+        assertTrue(payload.startsWith("000201010212"))
+        assertTrue(payload.contains("970422"))
+        assertTrue(payload.contains("5406220000"))
+        assertTrue(payload.contains("6304"))
+        assertEquals(4, payload.substringAfterLast("6304").length)
 
-        val cancelSuccess = BadmiData.cancelBooking(booking.id)
-        assertTrue(cancelSuccess)
-        val updatedBooking = BadmiData.sampleBookings.find { it.id == booking.id }
-        assertEquals("Đã hủy", updatedBooking?.status)
+        val matrix = BadmiQrEncoder.encode(payload)
+        assertTrue(matrix.size >= 21)
+        assertEquals(matrix.size, matrix[0].size)
+        // Top-left finder pattern corner is always dark
+        assertTrue(matrix[0][0])
+        assertTrue(matrix[6][6])
     }
 
     @Test
-    fun testMatchCreateJoinAndRate() {
-        val initialMatchCount = BadmiData.sampleMatches.size
-        val newMatch = BadmiData.createMatch(
-            title = "Trận test đơn nam",
-            courtName = "BadmiSpot Club",
-            address = "182 Bạch Đằng",
-            date = "Hôm nay",
-            time = "18:00 - 19:30",
-            format = "Đơn nam",
-            skillLevel = "Trung bình",
-            maxPlayers = 2,
-            feePerPlayer = 50000,
-            description = "Trận thử nghiệm unit test"
+    fun testRealGpsDistanceCalculationAndDefaultTphcmFallback() {
+        // Distance from default TP.HCM (10.7769, 106.7009) to BadmiSpot Binh Thanh (10.8035, 106.7091)
+        val dist = BadmiLocationHelper.calculateDistanceKm(
+            BadmiLocationHelper.DEFAULT_LAT,
+            BadmiLocationHelper.DEFAULT_LNG,
+            10.8035,
+            106.7091
         )
-        assertNotNull(newMatch)
-        assertEquals(initialMatchCount + 1, BadmiData.sampleMatches.size)
-        assertEquals(1, newMatch.currentPlayers)
+        assertTrue(dist in 2.5..3.5)
+        assertEquals("3.1 km", BadmiLocationHelper.formatDistanceKm(3.09))
 
-        val joinSuccess = BadmiData.joinMatch(newMatch.id)
-        assertTrue(joinSuccess)
-        val updatedMatch = BadmiData.sampleMatches.find { it.id == newMatch.id }
-        assertEquals(2, updatedMatch?.currentPlayers)
-
-        val rateSuccess = BadmiData.rateMatch(newMatch.id, 5.0, "Trận đấu rất hay!")
-        assertTrue(rateSuccess)
-        val ratedMatch = BadmiData.sampleMatches.find { it.id == newMatch.id }
-        assertEquals("Đã hoàn tất", ratedMatch?.status)
+        // Updating GPS location dynamically recalculates distances for all courts
+        BadmiData.updateUserLocation(
+            UserLocationState(
+                latitude = 10.8035,
+                longitude = 106.7091,
+                isRealGps = true,
+                statusLabel = "Đã định vị GPS"
+            )
+        )
+        val binhThanhCourt = BadmiData.sampleCourts.first { it.id == "court_1" }
+        assertEquals(0.0, binhThanhCourt.distanceKm, 0.05)
     }
 
     @Test
-    fun testCartAddUpdateRemoveAndClear() {
-        val product = BadmiData.sampleProducts[0]
-        BadmiData.clearCart()
-        assertEquals(0, BadmiData.sampleCart.size)
+    fun testMultiUserDataIsolationAndGmailRegistration() = runBlocking {
+        // Register a brand new Gmail user (local offline fallback in JVM test)
+        val regRes = BadmiData.registerWithGmail(
+            fullName = "Lê Hoàng Nam",
+            email = "hoangnam@gmail.com",
+            phone = "0933445566",
+            password = "password123"
+        )
+        assertTrue(regRes.isSuccess)
+        val userB = regRes.getOrThrow()
+        assertFalse(userB.isEmailVerified)
+        val emailOtp = BadmiData.currentEmailOtp
+        assertEquals(6, emailOtp.length)
+        assertTrue(BadmiData.verifyEmailOtp("000000").isFailure)
+        assertTrue(BadmiData.verifyEmailOtp(emailOtp).isSuccess)
+        assertTrue(BadmiData.sampleUser.isEmailVerified)
 
-        BadmiData.addToCart(product, quantity = 2, selectedWeight = "4U/G5")
-        assertEquals(1, BadmiData.sampleCart.size)
-        assertEquals(2, BadmiData.sampleCart[0].quantity)
+        // User B must NOT see Minh's private bookings or orders
+        assertEquals(0, BadmiData.getFilteredBookings(includeAllUsers = false).size)
+        assertEquals(0, BadmiData.myOrders.size)
 
-        BadmiData.updateCartQuantity(product.id, 3)
-        assertEquals(3, BadmiData.sampleCart[0].quantity)
+        // User B books a slot -> Manager can see User B's booking & confirm bank transfer
+        val court = BadmiData.sampleCourts.first()
+        BadmiData.prepareBookingDraft(
+            court = court,
+            courtNumber = "Sân 05",
+            dateLabel = "Ngày mai",
+            dateKey = "2027-07-20",
+            selectedSlots = listOf("19:00 - 20:00"),
+            rawAmount = 120000
+        )
+        val bkRes = BadmiData.confirmDraftBookingAtomic("Chuyển khoản VietQR 24/7")
+        assertTrue(bkRes.isSuccess)
+        val bk = bkRes.getOrThrow()
+        assertEquals(userB.id, bk.userId)
+        assertEquals("Chờ xác nhận CK", bk.paymentStatus)
 
-        BadmiData.removeFromCart(product.id)
-        assertEquals(0, BadmiData.sampleCart.size)
-    }
+        // Switch to Manager -> sees all bookings, confirms bank transfer, and adds a new court
+        assertTrue(BadmiData.login("admin@badmispot.vn", "123456").isSuccess)
+        assertTrue(BadmiData.getFilteredBookings(includeAllUsers = true).any { it.id == bk.id })
+        assertTrue(BadmiData.confirmBookingPayment(bk.id))
+        assertEquals("Đã thanh toán", BadmiData.getBookingById(bk.id)?.paymentStatus)
 
-    @Test
-    fun testVoucherSelectionAndDiscount() {
-        val voucherCode = "GIOVANG50"
-        val selectedVoucher = BadmiData.selectVoucher(voucherCode)
-        assertNotNull(selectedVoucher)
-        assertTrue(selectedVoucher!!.isSelected)
-
-        val discountAmount = BadmiData.calculateDiscount("BADMI20K", 200000)
-        assertEquals(20000, discountAmount)
-    }
-
-    @Test
-    fun testNotificationsMarkRead() {
-        val notif = BadmiData.addNotification("Tiêu đề test", "Nội dung thông báo test", "Hệ thống")
-        assertFalse(notif.isRead)
-
-        BadmiData.markNotificationAsRead(notif.id)
-        val readNotif = BadmiData.sampleNotifications.find { it.id == notif.id }
-        assertTrue(readNotif?.isRead ?: false)
-
-        BadmiData.markAllNotificationsAsRead()
-        assertTrue(BadmiData.sampleNotifications.all { it.isRead })
-    }
-
-    @Test
-    fun testNearbyAndTopRatedCourts() {
-        val nearby = BadmiData.getNearbyCourts(3.0)
-        assertTrue(nearby.all { it.distanceKm <= 3.0 })
-
-        val topRated = BadmiData.getTopRatedCourts(4.8)
-        assertTrue(topRated.all { it.rating >= 4.8 })
-    }
-
-    @Test
-    fun testProductsByCategory() {
-        val rackets = BadmiData.getProductsByCategory("Vợt cầu lông")
-        assertTrue(rackets.isNotEmpty())
-        assertTrue(rackets.all { it.category == "Vợt cầu lông" })
-    }
-
-    @Test
-    fun testUserStatisticsSummary() {
-        val stats = BadmiData.getUserStatisticsSummary()
-        assertNotNull(stats)
-        assertTrue(stats.totalBookings >= 0)
-        assertTrue(stats.favoriteCourtsCount >= 0)
-    }
-
-    @Test
-    fun testFilteredBookings() {
-        val filtered = BadmiData.getFilteredBookings(status = "Sắp tới")
-        assertTrue(filtered.all { it.status == "Sắp tới" })
+        val addedCourt = BadmiData.addOrUpdateCourt(
+            name = "Sân Cầu Lông Quận 10 Pro",
+            address = "99 Thành Thái, Quận 10, TP.HCM",
+            district = "Quận 10",
+            pricePerHour = 135000
+        )
+        assertTrue(BadmiData.sampleCourts.any { it.id == addedCourt.id })
     }
 }

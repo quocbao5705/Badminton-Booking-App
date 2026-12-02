@@ -1,0 +1,14 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "BadmiSpot",
+        "supportEmail": "543hqb543@gmail.com"
+      }
+    }
+  }
+}
