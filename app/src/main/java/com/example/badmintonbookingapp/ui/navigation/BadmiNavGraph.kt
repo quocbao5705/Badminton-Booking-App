@@ -25,6 +25,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.badmintonbookingapp.BuildConfig
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.screens.*
 import com.example.badmintonbookingapp.ui.theme.*
@@ -133,7 +134,7 @@ fun BadmiAppScaffold(
     )
 
     val isBottomBarVisible = bottomNavItems.any { it.route == currentRoute }
-    val showDemoFab = viewModel.appSettings.demoInspectorEnabled
+    val showDemoFab = com.example.badmintonbookingapp.BuildConfig.DEBUG && viewModel.appSettings.demoInspectorEnabled
 
     Scaffold(
         bottomBar = {

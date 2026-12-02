@@ -220,28 +220,38 @@ fun LoginScreen(
                 HorizontalDivider(modifier = Modifier.weight(1f), color = BadmiBorder)
             }
 
+            var emailTouched by remember { mutableStateOf(false) }
+            var passwordTouched by remember { mutableStateOf(false) }
+
             Text("Địa chỉ Gmail / Email", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = emailInput,
                 onValueChange = {
                     emailInput = it
+                    emailTouched = true
                     errorMsg = null
                 },
                 placeholder = { Text("VD: tenban@gmail.com") },
+                isError = emailTouched && emailInput.isBlank(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            if (emailTouched && emailInput.isBlank()) {
+                Text("Email không được để trống", color = BadmiDanger, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
 
             Text("Mật khẩu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = password,
                 onValueChange = {
                     password = it
+                    passwordTouched = true
                     errorMsg = null
                 },
                 placeholder = { Text("Nhập mật khẩu (tối thiểu 6 ký tự)") },
+                isError = passwordTouched && password.length < 6,
                 singleLine = true,
                 visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
@@ -255,6 +265,9 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            if (passwordTouched && password.length < 6) {
+                Text("Mật khẩu phải từ 6 ký tự trở lên", color = BadmiDanger, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
 
             if (errorMsg != null) {
                 Surface(
@@ -508,60 +521,85 @@ fun RegisterScreen(
                 color = BadmiTextSecondary
             )
 
+            var nameTouched by remember { mutableStateOf(false) }
+            var emailTouched by remember { mutableStateOf(false) }
+            var phoneTouched by remember { mutableStateOf(false) }
+            var passwordTouched by remember { mutableStateOf(false) }
+
             Text("Họ và tên", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = fullName,
                 onValueChange = {
                     fullName = it
+                    nameTouched = true
                     errorMsg = null
                 },
                 placeholder = { Text("Ví dụ: Nguyễn Quốc Bảo") },
+                isError = nameTouched && fullName.isBlank(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            if (nameTouched && fullName.isBlank()) {
+                Text("Họ và tên không được để trống", color = BadmiDanger, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
 
             Text("Địa chỉ Gmail", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = email,
                 onValueChange = {
                     email = it
+                    emailTouched = true
                     errorMsg = null
                 },
                 placeholder = { Text("Ví dụ: quocbao@gmail.com") },
+                isError = emailTouched && email.isBlank(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            if (emailTouched && email.isBlank()) {
+                Text("Email không được để trống", color = BadmiDanger, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
 
             Text("Số điện thoại liên hệ khi đặt sân", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = phone,
                 onValueChange = {
                     phone = it
+                    phoneTouched = true
                     errorMsg = null
                 },
                 placeholder = { Text("Ví dụ: 0912345678") },
+                isError = phoneTouched && !phone.trim().replace(" ", "").matches(Regex("^0\\d{9}$")),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            if (phoneTouched && !phone.trim().replace(" ", "").matches(Regex("^0\\d{9}$"))) {
+                Text("Số điện thoại phải gồm 10 số bắt đầu bằng 0", color = BadmiDanger, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
 
             Text("Mật khẩu", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
             OutlinedTextField(
                 value = password,
                 onValueChange = {
                     password = it
+                    passwordTouched = true
                     errorMsg = null
                 },
                 placeholder = { Text("Tối thiểu 6 ký tự") },
+                isError = passwordTouched && password.length < 6,
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            if (passwordTouched && password.length < 6) {
+                Text("Mật khẩu phải từ 6 ký tự trở lên", color = BadmiDanger, fontSize = 11.sp, modifier = Modifier.padding(start = 4.dp))
+            }
 
             if (errorMsg != null) {
                 Surface(

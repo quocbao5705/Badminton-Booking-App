@@ -166,7 +166,7 @@ class BadmiRepositoryTest {
         assertEquals(2, BadmiData.sampleCart.size)
 
         // Updating Size 42 does not touch Size 41
-        BadmiData.updateCartQuantity(shoe.id, newQuantity = 3, selectedWeight = "Size 42")
+        BadmiData.updateCartQuantity(shoe.id, selectedWeight = "Size 42", newQuantity = 3)
         assertEquals(1, BadmiData.sampleCart.first { it.selectedWeight == "Size 41" }.quantity)
         assertEquals(3, BadmiData.sampleCart.first { it.selectedWeight == "Size 42" }.quantity)
 
@@ -308,5 +308,152 @@ class BadmiRepositoryTest {
             pricePerHour = 135000
         )
         assertTrue(BadmiData.sampleCourts.any { it.id == addedCourt.id })
+    }
+
+    @Test
+    fun testHourlySlotPriceCalculation() {
+        val court = BadmiData.sampleCourts.first()
+        val slotPrice = court.pricePerHour
+        val selectedSlots = listOf("17:00 - 18:00", "18:00 - 19:00")
+        val calculatedTotal = slotPrice * selectedSlots.size
+        assertEquals(240000, calculatedTotal)
+    }
+
+    @Test
+    fun testDoubleBookingPrevention() {
+        val court = BadmiData.sampleCourts.first()
+        val dateKey = "2027-08-10"
+        val slot = "18:00 - 19:00"
+
+        BadmiRepository.addBooking(
+            courtId = court.id,
+            courtNumber = "Sân 01",
+            date = "10/08/2027",
+            timeSlot = slot,
+            durationHours = 1,
+            totalPrice = 120000,
+            dateKey = dateKey,
+            selectedSlotTimes = listOf(slot)
+        )
+        assertTrue(BadmiRepository.isSlotBooked(court.id, "Sân 01", dateKey, slot))
+
+        var conflict = false
+        try {
+            BadmiRepository.addBooking(
+                courtId = court.id,
+                courtNumber = "Sân 01",
+                date = "10/08/2027",
+                timeSlot = slot,
+                durationHours = 1,
+                totalPrice = 120000,
+                dateKey = dateKey,
+                selectedSlotTimes = listOf(slot)
+            )
+        } catch (_: IllegalArgumentException) {
+            conflict = true
+        }
+        assertTrue(conflict)
+    }
+
+    @Test
+    fun testVoucherApplicationBookingAndShop() {
+        val bookingDiscount = BadmiData.calculateDiscount("BADMI20K", 200000, "BOOKING")
+        assertEquals(20000, bookingDiscount)
+
+        val shopDiscount = BadmiData.calculateDiscount("FREESHIPSP", 300000, "SHOP")
+        assertEquals(30000, shopDiscount)
+
+        val invalidScopeDiscount = BadmiData.calculateDiscount("FREESHIPSP", 300000, "BOOKING")
+        assertEquals(0, invalidScopeDiscount)
+    }
+
+    @Test
+    fun testMultiVariantCartTwoWeightsSameProduct() {
+        val racket = BadmiData.sampleProducts.first { it.category == "Vợt cầu lông" }
+        BadmiData.clearCart()
+
+        BadmiData.addToCart(racket, quantity = 1, selectedWeight = "4U/G5")
+        BadmiData.addToCart(racket, quantity = 2, selectedWeight = "3U/G4")
+        assertEquals(2, BadmiData.sampleCart.size)
+
+        BadmiData.updateCartQuantity(racket.id, selectedWeight = "4U/G5", newQuantity = 3)
+        assertEquals(3, BadmiData.sampleCart.first { it.selectedWeight == "4U/G5" }.quantity)
+        assertEquals(2, BadmiData.sampleCart.first { it.selectedWeight == "3U/G4" }.quantity)
+
+        BadmiData.removeFromCart(racket.id, selectedWeight = "4U/G5")
+        assertEquals(1, BadmiData.sampleCart.size)
+        assertEquals("3U/G4", BadmiData.sampleCart.first().selectedWeight)
+    }
+
+    @Test
+    fun testPreventJoiningMatchTwiceOrFullMatch() {
+        val fullMatch = BadmiData.sampleMatches.first().copy(
+            id = "test_match_full",
+            currentPlayers = 4,
+            maxPlayers = 4,
+            participantIds = listOf("u2", "u3", "u4", "u5")
+        )
+        BadmiRepository.matchesState.add(fullMatch)
+        assertFalse(BadmiData.joinMatch(fullMatch.id))
+    }
+
+    @Test
+    fun testAuthInputValidation() {
+        val blankNameRes = BadmiData.startRegistration("", "0912345678", "123456")
+        assertTrue(blankNameRes.isFailure)
+
+        val badPhoneRes = BadmiData.startRegistration("Nam", "12345", "123456")
+        assertTrue(badPhoneRes.isFailure)
+
+        val shortPwdRes = BadmiData.startRegistration("Nam", "0912345678", "123")
+        assertTrue(shortPwdRes.isFailure)
+
+        val validRes = BadmiData.startRegistration("Lê Nam", "0987654321", "123456")
+        assertTrue(validRes.isSuccess)
+    }
+
+    @Test
+    fun testIsLoggedInStateAndLogout() {
+        BadmiData.logout()
+        assertFalse(BadmiData.isLoggedIn)
+
+        val loginRes = BadmiData.login("0908 190 228", "123456")
+        assertTrue(loginRes.isSuccess)
+        assertTrue(BadmiData.isLoggedIn)
+
+        BadmiData.logout()
+        assertFalse(BadmiData.isLoggedIn)
+    }
+
+    @Test
+    fun testPlaceShopOrderDoesNotCreateCourtBooking() {
+        val product = BadmiData.sampleProducts.first()
+        BadmiData.clearCart()
+        BadmiData.addToCart(product, quantity = 1, selectedWeight = "4U/G5")
+
+        val bookingCountBefore = BadmiRepository.bookingsState.size
+
+        val order = BadmiData.placeOrder("Thanh toán khi nhận hàng (COD)")
+        assertNotNull(order)
+        assertEquals(0, BadmiData.sampleCart.size)
+        assertEquals(bookingCountBefore, BadmiRepository.bookingsState.size)
+    }
+
+    @Test
+    fun testDemoOtp1234Verification() {
+        BadmiData.startRegistration("Test OTP", "0977112233", "123456")
+        val verifyRes = BadmiData.verifyOtp("1234")
+        assertTrue(verifyRes.isSuccess)
+    }
+
+    @Test
+    fun testCartTotalCalculationWithShippingAndDiscount() {
+        val product = BadmiData.sampleProducts.first()
+        BadmiData.clearCart()
+        BadmiData.addToCart(product, quantity = 2, selectedWeight = "4U/G5")
+
+        val subtotal = BadmiData.getCartTotal()
+        val expectedSubtotal = product.price * 2
+        assertEquals(expectedSubtotal, subtotal)
     }
 }

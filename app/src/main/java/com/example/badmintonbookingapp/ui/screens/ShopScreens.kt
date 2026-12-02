@@ -524,7 +524,7 @@ fun CartScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = {
-                                    BadmiData.updateCartQuantity(item.product.id, item.quantity - 1, item.selectedWeight)
+                                    BadmiData.updateCartQuantity(item.product.id, item.selectedWeight, item.quantity - 1)
                                 },
                                 modifier = Modifier.size(28.dp)
                             ) {
@@ -538,7 +538,7 @@ fun CartScreen(
                             )
                             IconButton(
                                 onClick = {
-                                    BadmiData.updateCartQuantity(item.product.id, item.quantity + 1, item.selectedWeight)
+                                    BadmiData.updateCartQuantity(item.product.id, item.selectedWeight, item.quantity + 1)
                                 },
                                 modifier = Modifier.size(28.dp)
                             ) {

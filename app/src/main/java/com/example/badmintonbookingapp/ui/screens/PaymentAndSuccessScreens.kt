@@ -113,7 +113,7 @@ fun PaymentMethodScreen(
                                 selectedMethodKey == "cod" && flowType == "shop" -> {
                                     val subtotal = BadmiData.getCartTotal()
                                     val bestVoucher = BadmiData.getSelectedVoucher()?.takeIf { it.isValidFor(subtotal, "SHOP") }
-                                    val order = BadmiData.confirmShopOrder(
+                                    val order = BadmiData.placeOrder(
                                         paymentMethod = label,
                                         discountAmount = bestVoucher?.discountAmount ?: 0,
                                         voucherCode = bestVoucher?.code
@@ -332,7 +332,7 @@ fun PaymentQrScreen(
                             if (flowType == "shop") {
                                 val subtotal = BadmiData.getCartTotal()
                                 val bestVoucher = BadmiData.getSelectedVoucher()?.takeIf { it.isValidFor(subtotal, "SHOP") }
-                                val order = BadmiData.confirmShopOrder(
+                                val order = BadmiData.placeOrder(
                                     paymentMethod = methodLabel,
                                     discountAmount = bestVoucher?.discountAmount ?: 0,
                                     voucherCode = bestVoucher?.code

@@ -187,12 +187,20 @@ object BadmiData {
 
     // Shop, Cart & Orders API
     fun addToCart(product: ProductItem, quantity: Int = 1, selectedWeight: String = "4U/G5"): Boolean = BadmiRepository.addToCart(product, quantity, selectedWeight)
-    fun removeFromCart(productId: String, selectedWeight: String? = null): Boolean = BadmiRepository.removeFromCart(productId, selectedWeight)
-    fun updateCartQuantity(productId: String, newQuantity: Int, selectedWeight: String? = null): Boolean = BadmiRepository.updateCartQuantity(productId, newQuantity, selectedWeight)
+    fun removeFromCart(productId: String, selectedWeight: String = "4U/G5"): Boolean = BadmiRepository.removeFromCart(productId, selectedWeight)
+    fun updateCartQuantity(productId: String, selectedWeight: String, newQuantity: Int): Boolean = BadmiRepository.updateCartQuantity(productId, selectedWeight, newQuantity)
     fun clearCart() = BadmiRepository.clearCart()
     fun getCartTotal(): Int = BadmiRepository.getCartTotal()
     fun getCartItemCount(): Int = BadmiRepository.getCartItemCount()
     fun getProductsByCategory(category: String): List<ProductItem> = BadmiRepository.getProductsByCategory(category)
+    fun placeOrder(
+        paymentMethod: String,
+        receiverName: String = sampleUser.name,
+        receiverPhone: String = sampleUser.phone,
+        shippingAddress: String = sampleUser.address,
+        discountAmount: Int = 0,
+        voucherCode: String? = null,
+    ): OrderItem = BadmiRepository.placeOrder(paymentMethod, receiverName, receiverPhone, shippingAddress, discountAmount, voucherCode)
     fun confirmShopOrder(
         paymentMethod: String,
         receiverName: String = sampleUser.name,
