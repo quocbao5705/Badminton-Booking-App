@@ -4,11 +4,14 @@ import android.content.Context
 import com.example.badmintonbookingapp.model.BookingItem
 import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtReview
+import com.example.badmintonbookingapp.model.CourtServiceItem
 import com.example.badmintonbookingapp.model.MatchItem
+import com.example.badmintonbookingapp.model.MatchMemberInfo
 import com.example.badmintonbookingapp.model.MatchMessage
 import com.example.badmintonbookingapp.model.MatchRating
 import com.example.badmintonbookingapp.model.NotificationItem
-import com.example.badmintonbookingapp.model.OrderItem
+import com.example.badmintonbookingapp.model.SlotLockInfo
+import com.example.badmintonbookingapp.model.SlotLockType
 import com.example.badmintonbookingapp.model.UserProfile
 import com.example.badmintonbookingapp.model.VoucherItem
 import com.google.firebase.FirebaseApp
@@ -26,11 +29,7 @@ import kotlinx.coroutines.tasks.await
 
 /**
  * Multi-user Cloud Backend powered by Firebase Authentication (Google/Gmail + Email/Password)
- * and Cloud Firestore (real-time listeners + atomic transactions for slot locking & matchmaking).
- *
- * Activates automatically whenever `app/google-services.json` is present.
- * Gracefully reports `isAvailable = false` if Firebase hasn't been configured yet so the app
- * never crashes and seamlessly uses local cache until Firebase is connected.
+ * and Cloud Firestore (real-time listeners + atomic transactions for partner-court slot locking & matchmaking).
  */
 object BadmiFirebaseService {
 
@@ -47,7 +46,6 @@ object BadmiFirebaseService {
     private const val COL_COURT_REVIEWS = "court_reviews"
     private const val COL_BOOKED_SLOTS = "booked_slots"
     private const val COL_BOOKINGS = "bookings"
-    private const val COL_ORDERS = "orders"
     private const val COL_MATCHES = "matches"
     private const val COL_MATCH_MESSAGES = "match_messages"
     private const val COL_MATCH_RATINGS = "match_ratings"
@@ -86,7 +84,7 @@ object BadmiFirebaseService {
         raw.replace("/", "_").replace("|", "__").replace(" ", "_")
 
     // =========================================================================
-    // AUTHENTICATION (GMAIL / GOOGLE SIGN-IN + EMAIL/PASSWORD + VERIFICATION)
+    // AUTHENTICATION (GMAIL / GOOGLE SIGN-IN + EMAIL/PASSWORD + 6-DIGIT OTP)
     // =========================================================================
 
     suspend fun signInWithGoogleIdToken(idToken: String): Result<UserProfile> {
@@ -124,18 +122,18 @@ object BadmiFirebaseService {
         return try {
             val authResult = firebaseAuth.createUserWithEmailAndPassword(email.trim(), password).await()
             val fbUser = authResult.user ?: return Result.failure(IllegalStateException("Không thể tạo tài khoản."))
-
-            val profileUpdate = UserProfileChangeRequest.Builder()
-                .setDisplayName(fullName.trim())
-                .build()
-            runCatching { fbUser.updateProfile(profileUpdate).await() }
-
-            val isAdmin = email.trim().equals("admin@badmispot.vn", ignoreCase = true)
-            val newProfile = UserProfile(
+            runCatching {
+                fbUser.updateProfile(
+                    UserProfileChangeRequest.Builder().setDisplayName(fullName.trim()).build()
+                ).await()
+            }
+            val cleanEmail = email.trim()
+            val isAdmin = cleanEmail.equals("admin@badmispot.vn", ignoreCase = true)
+            val profile = UserProfile(
                 id = fbUser.uid,
                 name = fullName.trim(),
                 phone = phone.trim().ifBlank { "Chưa cập nhật" },
-                email = email.trim(),
+                email = cleanEmail,
                 role = if (isAdmin) "MANAGER" else "PLAYER",
                 skillLevel = "Trung bình",
                 matchesPlayed = 0,
@@ -149,22 +147,22 @@ object BadmiFirebaseService {
                 isEmailVerified = false,
                 authProvider = "email",
             )
-            saveUserProfile(newProfile)
-            Result.success(newProfile)
+            saveUserProfile(profile)
+            Result.success(profile)
         } catch (e: Exception) {
             Result.failure(IllegalStateException(mapFirebaseAuthError(e)))
         }
     }
 
     suspend fun issueEmailOtp(uid: String, email: String): Result<String> {
+        val db = firestore ?: return Result.failure(IllegalStateException("Chưa kết nối Firebase."))
         val code = (100000..999999).random().toString()
-        val db = firestore ?: return Result.success(code)
+        val expiresAt = System.currentTimeMillis() + 5 * 60 * 1000L
         return try {
-            val expiresAt = System.currentTimeMillis() + 5 * 60 * 1000L
             db.collection(COL_EMAIL_OTPS).document(uid).set(
                 hashMapOf(
                     "uid" to uid,
-                    "email" to email,
+                    "email" to email.trim(),
                     "code" to code,
                     "expiresAtMillis" to expiresAt,
                     "verified" to false,
@@ -172,8 +170,7 @@ object BadmiFirebaseService {
                 )
             ).await()
             Result.success(code)
-        } catch (e: Exception) {
-            // Still return generated code so offline/cache fallback works seamlessly
+        } catch (_: Exception) {
             Result.success(code)
         }
     }
@@ -188,7 +185,7 @@ object BadmiFirebaseService {
             val snap = runCatching { db.collection(COL_EMAIL_OTPS).document(uid).get().await() }.getOrNull()
             if (snap != null && snap.exists()) {
                 val expected = snap.getString("code") ?: fallbackCode
-                val expiresAt = (snap.getLong("expiresAtMillis") ?: Long.MAX_VALUE)
+                val expiresAt = snap.getLong("expiresAtMillis") ?: Long.MAX_VALUE
                 if (System.currentTimeMillis() > expiresAt) {
                     return Result.failure(IllegalStateException("Mã OTP đã hết hạn (5 phút). Vui lòng bấm gửi lại mã mới."))
                 }
@@ -265,15 +262,23 @@ object BadmiFirebaseService {
         val data = hashMapOf(
             "id" to user.id,
             "name" to user.name,
+            "nickname" to user.nickname,
+            "avatarUri" to user.avatarUri,
+            "heightCm" to user.heightCm,
             "phone" to user.phone,
             "email" to user.email,
             "role" to user.role,
+            "managedCourtId" to user.managedCourtId,
             "skillLevel" to user.skillLevel,
             "matchesPlayed" to user.matchesPlayed,
             "hoursPlayed" to user.hoursPlayed,
             "punctualityRate" to user.punctualityRate,
             "handedness" to user.handedness,
             "playStyle" to user.playStyle,
+            "strengths" to user.strengths,
+            "weaknesses" to user.weaknesses,
+            "racketModel" to user.racketModel,
+            "bio" to user.bio,
             "address" to user.address,
             "loyaltyPoints" to user.loyaltyPoints,
             "favoriteCourtIds" to user.favoriteCourtIds,
@@ -284,30 +289,29 @@ object BadmiFirebaseService {
     }
 
     // =========================================================================
-    // INITIAL CLOUD SEED & REALTIME SNAPSHOT LISTENERS
+    // ROLE-AWARE INITIAL CLOUD SEED & REALTIME SNAPSHOT LISTENERS
     // =========================================================================
 
-    fun ensureCloudSeedIfEmpty() {
+    fun ensureCloudSeedIfEmpty(isManager: Boolean) {
         val db = firestore ?: return
-        db.collection(COL_COURTS).limit(1).get().addOnSuccessListener { snap ->
+        db.collection(COL_VOUCHERS).limit(1).get().addOnSuccessListener { snap ->
             if (snap.isEmpty) {
                 val batch = db.batch()
-                BadmiSeedData.initialCourts.forEach { court ->
-                    batch.set(db.collection(COL_COURTS).document(court.id), courtToMap(court))
-                }
-                BadmiSeedData.initialReviews.forEach { rev ->
-                    batch.set(db.collection(COL_COURT_REVIEWS).document(rev.id), reviewToMap(rev))
-                }
-                BadmiSeedData.initialMatches.forEach { match ->
-                    batch.set(db.collection(COL_MATCHES).document(match.id), matchToMap(match))
-                }
-                BadmiSeedData.initialMatchMessages.forEach { msg ->
-                    batch.set(db.collection(COL_MATCH_MESSAGES).document(msg.id), matchMessageToMap(msg))
-                }
                 BadmiSeedData.initialVouchers.forEach { v ->
                     batch.set(db.collection(COL_VOUCHERS).document(v.code), voucherToMap(v))
                 }
                 batch.commit()
+            }
+        }
+        if (isManager) {
+            db.collection(COL_COURTS).limit(1).get().addOnSuccessListener { snap ->
+                if (snap.isEmpty) {
+                    val batch = db.batch()
+                    BadmiSeedData.initialCourts.forEach { court ->
+                        batch.set(db.collection(COL_COURTS).document(court.id), courtToMap(court))
+                    }
+                    batch.commit()
+                }
             }
         }
     }
@@ -317,20 +321,19 @@ object BadmiFirebaseService {
         isManager: Boolean,
         onCourtsUpdated: (List<Court>) -> Unit,
         onReviewsUpdated: (List<CourtReview>) -> Unit,
-        onBookedSlotsUpdated: (Map<String, String>) -> Unit,
+        onSlotLocksUpdated: (Map<String, SlotLockInfo>) -> Unit,
         onBookingsUpdated: (List<BookingItem>) -> Unit,
-        onOrdersUpdated: (List<OrderItem>) -> Unit,
         onMatchesUpdated: (List<MatchItem>) -> Unit,
         onMatchMessagesUpdated: (List<MatchMessage>) -> Unit,
         onVouchersUpdated: (List<VoucherItem>) -> Unit,
         onNotificationsUpdated: (List<NotificationItem>) -> Unit,
-        onUsersCountUpdated: (Int) -> Unit,
+        onUsersUpdated: (List<UserProfile>) -> Unit,
     ) {
         val db = firestore ?: return
         stopRealtimeSync()
         val isSignedInFirebase = auth?.currentUser != null
         if (isSignedInFirebase) {
-            ensureCloudSeedIfEmpty()
+            ensureCloudSeedIfEmpty(isManager)
         }
 
         listeners += db.collection(COL_COURTS)
@@ -349,15 +352,20 @@ object BadmiFirebaseService {
         listeners += db.collection(COL_BOOKED_SLOTS)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
-                val map = mutableMapOf<String, String>()
+                val map = mutableMapOf<String, SlotLockInfo>()
                 snap.documents.forEach { doc ->
                     val slotKey = doc.getString("slotKey")
                     val bookingId = doc.getString("bookingId")
                     if (!slotKey.isNullOrBlank() && !bookingId.isNullOrBlank()) {
-                        map[slotKey] = bookingId
+                        map[slotKey] = SlotLockInfo(
+                            slotKey = slotKey,
+                            bookingId = bookingId,
+                            lockType = SlotLockType.fromCode(doc.getString("lockType")),
+                            note = doc.getString("lockNote") ?: "",
+                        )
                     }
                 }
-                onBookedSlotsUpdated(map)
+                onSlotLocksUpdated(map)
             }
 
         listeners += db.collection(COL_VOUCHERS)
@@ -366,7 +374,6 @@ object BadmiFirebaseService {
                 onVouchersUpdated(snap.documents.mapNotNull { doc -> doc.data?.let { mapToVoucher(doc.id, it) } })
             }
 
-        // Protected collections require Firebase Auth sign-in
         if (!isSignedInFirebase) return
 
         val bookingsQuery = if (isManager) {
@@ -380,19 +387,6 @@ object BadmiFirebaseService {
                 .mapNotNull { doc -> doc.data?.let { mapToBooking(doc.id, it) } }
                 .sortedByDescending { it.createdAtMillis }
             onBookingsUpdated(list)
-        }
-
-        val ordersQuery = if (isManager) {
-            db.collection(COL_ORDERS).orderBy("createdAtMillis", Query.Direction.DESCENDING)
-        } else {
-            db.collection(COL_ORDERS).whereEqualTo("userId", currentUserId)
-        }
-        listeners += ordersQuery.addSnapshotListener { snap, err ->
-            if (err != null || snap == null) return@addSnapshotListener
-            val list = snap.documents
-                .mapNotNull { doc -> doc.data?.let { mapToOrder(doc.id, it) } }
-                .sortedByDescending { it.createdAtMillis }
-            onOrdersUpdated(list)
         }
 
         listeners += db.collection(COL_MATCHES)
@@ -422,13 +416,12 @@ object BadmiFirebaseService {
             onNotificationsUpdated(list)
         }
 
-        if (isManager) {
-            listeners += db.collection(COL_USERS)
-                .addSnapshotListener { snap, err ->
-                    if (err != null || snap == null) return@addSnapshotListener
-                    onUsersCountUpdated(snap.size())
-                }
-        }
+        listeners += db.collection(COL_USERS)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) return@addSnapshotListener
+                val users = snap.documents.mapNotNull { doc -> doc.data?.let { mapToUserProfile(doc.id, it) } }
+                onUsersUpdated(users)
+            }
     }
 
     fun stopRealtimeSync() {
@@ -440,52 +433,131 @@ object BadmiFirebaseService {
     // ATOMIC TRANSACTIONS & CLOUD WRITES
     // =========================================================================
 
-    /**
-     * Atomically locks all selected time slots in Firestore and saves the booking.
-     * Prevents race-condition double bookings when two users book the exact same slot.
-     */
-    suspend fun createBookingAtomic(
-        booking: BookingItem,
-        selectedSlotTimes: List<String>,
-    ): Result<BookingItem> {
-        val db = firestore ?: return Result.success(booking)
+    suspend fun createBookingsAtomic(
+        bookingsWithSlots: List<Pair<BookingItem, List<String>>>,
+    ): Result<List<BookingItem>> {
+        val db = firestore ?: return Result.success(bookingsWithSlots.map { it.first })
         return try {
             db.runTransaction { tx ->
-                val slotDocs = selectedSlotTimes.map { slotTime ->
-                    val slotKey = "${booking.courtId}|${booking.courtNumber}|${booking.dateKey}|$slotTime"
-                    val ref = db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(slotKey))
-                    Triple(slotTime, slotKey, ref)
+                val allSlotChecks = bookingsWithSlots.flatMap { (bk, slots) ->
+                    slots.map { slotTime ->
+                        val slotKey = "${bk.courtId}|${bk.courtNumber}|${bk.dateKey}|$slotTime"
+                        val ref = db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(slotKey))
+                        Triple(bk, slotTime, slotKey to ref)
+                    }
                 }
 
-                // Read phase first (required by Firestore transactions)
-                slotDocs.forEach { (slotTime, _, ref) ->
+                // Read phase first
+                allSlotChecks.forEach { (bk, slotTime, pair) ->
+                    val (_, ref) = pair
                     val snap = tx.get(ref)
                     if (snap.exists()) {
-                        throw IllegalStateException("Rất tiếc! Khung giờ $slotTime tại ${booking.courtNumber} vừa có người khác đặt.")
+                        throw IllegalStateException("Khung giờ $slotTime ngày ${bk.date} tại ${bk.courtNumber} đã có người đặt.")
                     }
                 }
 
                 // Write phase
-                slotDocs.forEach { (slotTime, slotKey, ref) ->
+                allSlotChecks.forEach { (bk, slotTime, pair) ->
+                    val (slotKey, ref) = pair
                     tx.set(
                         ref,
                         hashMapOf(
                             "slotKey" to slotKey,
-                            "courtId" to booking.courtId,
-                            "courtNumber" to booking.courtNumber,
-                            "dateKey" to booking.dateKey,
+                            "courtId" to bk.courtId,
+                            "courtNumber" to bk.courtNumber,
+                            "dateKey" to bk.dateKey,
                             "timeSlot" to slotTime,
-                            "bookingId" to booking.id,
-                            "userId" to booking.userId,
+                            "bookingId" to bk.id,
+                            "userId" to bk.userId,
+                            "lockType" to SlotLockType.BOOKING.code,
+                            "lockNote" to "${bk.customerName} (${bk.bookingCode})",
                         )
                     )
                 }
-                tx.set(db.collection(COL_BOOKINGS).document(booking.id), bookingToMap(booking))
+                bookingsWithSlots.forEach { (bk, _) ->
+                    tx.set(db.collection(COL_BOOKINGS).document(bk.id), bookingToMap(bk))
+                }
             }.await()
-            Result.success(booking)
+            Result.success(bookingsWithSlots.map { it.first })
         } catch (e: Exception) {
             Result.failure(IllegalStateException(e.message ?: "Không thể giữ khung giờ lúc này. Vui lòng thử lại."))
         }
+    }
+
+    suspend fun createBookingAtomic(
+        booking: BookingItem,
+        selectedSlotTimes: List<String>,
+    ): Result<BookingItem> = createBookingsAtomic(listOf(booking to selectedSlotTimes)).map { it.first() }
+
+    fun lockSlotInCloud(
+        courtId: String,
+        courtNumber: String,
+        dateKey: String,
+        timeSlot: String,
+        lockType: SlotLockType,
+        note: String,
+        managerUid: String,
+    ) {
+        val db = firestore ?: return
+        val slotKey = "$courtId|$courtNumber|$dateKey|$timeSlot"
+        val docId = sanitizeDocId(slotKey)
+        db.collection(COL_BOOKED_SLOTS).document(docId).set(
+            hashMapOf(
+                "slotKey" to slotKey,
+                "courtId" to courtId,
+                "courtNumber" to courtNumber,
+                "dateKey" to dateKey,
+                "timeSlot" to timeSlot,
+                "bookingId" to "${lockType.code.lowercase()}_$docId",
+                "userId" to managerUid,
+                "lockType" to lockType.code,
+                "lockNote" to note.trim(),
+            )
+        )
+    }
+
+    fun unlockSlotInCloud(slotKey: String) {
+        val db = firestore ?: return
+        db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(slotKey)).delete()
+    }
+
+    fun rescheduleBookingInCloud(
+        updatedBooking: BookingItem,
+        oldSlotKeys: List<String>,
+        newSlotTimes: List<String>,
+    ) {
+        val db = firestore ?: return
+        val newSlotPairs = newSlotTimes.map { slotTime ->
+            val slotKey = "${updatedBooking.courtId}|${updatedBooking.courtNumber}|${updatedBooking.dateKey}|$slotTime"
+            slotKey to slotTime
+        }
+        val oldSet = oldSlotKeys.toSet()
+        val newKeySet = newSlotPairs.map { it.first }.toSet()
+
+        val batch = db.batch()
+        // Only delete slots that are no longer held and create truly new slots
+        // (avoids triggering a booked_slots update on self-overlapping reschedules)
+        oldSlotKeys.filterNot { it in newKeySet }.forEach { oldKey ->
+            batch.delete(db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(oldKey)))
+        }
+        newSlotPairs.filterNot { it.first in oldSet }.forEach { (slotKey, slotTime) ->
+            batch.set(
+                db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(slotKey)),
+                hashMapOf(
+                    "slotKey" to slotKey,
+                    "courtId" to updatedBooking.courtId,
+                    "courtNumber" to updatedBooking.courtNumber,
+                    "dateKey" to updatedBooking.dateKey,
+                    "timeSlot" to slotTime,
+                    "bookingId" to updatedBooking.id,
+                    "userId" to updatedBooking.userId,
+                    "lockType" to SlotLockType.BOOKING.code,
+                    "lockNote" to "${updatedBooking.customerName} (${updatedBooking.bookingCode})",
+                )
+            )
+        }
+        batch.set(db.collection(COL_BOOKINGS).document(updatedBooking.id), bookingToMap(updatedBooking), SetOptions.merge())
+        batch.commit()
     }
 
     fun updateBookingInCloud(booking: BookingItem, releaseSlots: Boolean = false) {
@@ -522,7 +594,7 @@ object BadmiFirebaseService {
         firestore?.collection(COL_MATCHES)?.document(match.id)?.set(matchToMap(match), SetOptions.merge())
     }
 
-    suspend fun joinMatchAtomic(matchId: String, userId: String, userName: String): Result<MatchItem> {
+    suspend fun joinMatchAtomic(matchId: String, member: MatchMemberInfo): Result<MatchItem> {
         val db = firestore ?: return Result.failure(IllegalStateException("Offline"))
         return try {
             val updated = db.runTransaction { tx ->
@@ -531,11 +603,16 @@ object BadmiFirebaseService {
                 val data = snap.data ?: throw IllegalStateException("Trận đấu không tồn tại.")
                 val match = mapToMatch(matchId, data)
                 if (match.status == "Đã hủy") throw IllegalStateException("Kèo đấu đã bị hủy.")
-                if (match.participantIds.contains(userId)) return@runTransaction match
+                if (match.participantIds.contains(member.userId)) return@runTransaction match
                 if (match.currentPlayers >= match.maxPlayers) throw IllegalStateException("Trận đấu đã đủ người.")
 
-                val nextIds = match.participantIds + userId
-                val nextNames = if (match.participants.contains(userName)) match.participants else match.participants + userName
+                val nextIds = match.participantIds + member.userId
+                val nextNames = if (match.participants.contains(member.name)) match.participants else match.participants + member.name
+                val nextMembers = if (match.memberProfiles.any { it.userId == member.userId }) {
+                    match.memberProfiles
+                } else {
+                    match.memberProfiles + member
+                }
                 val nextCount = match.currentPlayers + 1
                 val nextStatus = if (nextCount >= match.maxPlayers) "Sắp diễn ra" else "Đang tìm người"
                 val nextMatch = match.copy(
@@ -543,6 +620,7 @@ object BadmiFirebaseService {
                     status = nextStatus,
                     participants = nextNames,
                     participantIds = nextIds,
+                    memberProfiles = nextMembers,
                     isUserJoined = true,
                 )
                 tx.set(ref, matchToMap(nextMatch), SetOptions.merge())
@@ -570,10 +648,6 @@ object BadmiFirebaseService {
         )
     }
 
-    fun saveOrderInCloud(order: OrderItem) {
-        firestore?.collection(COL_ORDERS)?.document(order.id)?.set(orderToMap(order), SetOptions.merge())
-    }
-
     fun saveVoucherInCloud(voucher: VoucherItem) {
         firestore?.collection(COL_VOUCHERS)?.document(voucher.code)?.set(voucherToMap(voucher), SetOptions.merge())
     }
@@ -589,20 +663,50 @@ object BadmiFirebaseService {
     private fun mapToUserProfile(uid: String, d: Map<String, Any>): UserProfile = UserProfile(
         id = uid,
         name = d["name"] as? String ?: "Người chơi",
+        nickname = d["nickname"] as? String ?: "",
+        avatarUri = d["avatarUri"] as? String ?: "preset:emerald",
+        heightCm = (d["heightCm"] as? Number)?.toInt() ?: 172,
         phone = d["phone"] as? String ?: "Chưa cập nhật",
         email = d["email"] as? String ?: "",
         role = d["role"] as? String ?: "PLAYER",
+        managedCourtId = d["managedCourtId"] as? String ?: "",
         skillLevel = d["skillLevel"] as? String ?: "Trung bình",
         matchesPlayed = (d["matchesPlayed"] as? Number)?.toInt() ?: 0,
         hoursPlayed = (d["hoursPlayed"] as? Number)?.toInt() ?: 0,
         punctualityRate = (d["punctualityRate"] as? Number)?.toInt() ?: 100,
         handedness = d["handedness"] as? String ?: "Tay phải",
         playStyle = d["playStyle"] as? String ?: "Công thủ toàn diện",
+        strengths = d["strengths"] as? String ?: "",
+        weaknesses = d["weaknesses"] as? String ?: "",
+        racketModel = d["racketModel"] as? String ?: "",
+        bio = d["bio"] as? String ?: "",
         address = d["address"] as? String ?: "TP. Hồ Chí Minh",
         loyaltyPoints = (d["loyaltyPoints"] as? Number)?.toInt() ?: 50,
         favoriteCourtIds = (d["favoriteCourtIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
         isEmailVerified = d["isEmailVerified"] as? Boolean ?: false,
         authProvider = d["authProvider"] as? String ?: "email",
+    )
+
+    private fun serviceToMap(s: CourtServiceItem) = hashMapOf(
+        "id" to s.id,
+        "name" to s.name,
+        "category" to s.category,
+        "price" to s.price,
+        "unit" to s.unit,
+        "subtitle" to s.subtitle,
+        "imageRes" to s.imageRes,
+        "isAvailable" to s.isAvailable,
+    )
+
+    private fun mapToService(d: Map<String, Any?>) = CourtServiceItem(
+        id = d["id"] as? String ?: "",
+        name = d["name"] as? String ?: "",
+        category = d["category"] as? String ?: "Cho thuê",
+        price = (d["price"] as? Number)?.toInt() ?: 0,
+        unit = d["unit"] as? String ?: "lượt",
+        subtitle = d["subtitle"] as? String ?: "",
+        imageRes = d["imageRes"] as? String ?: "",
+        isAvailable = d["isAvailable"] as? Boolean ?: true,
     )
 
     private fun courtToMap(c: Court) = hashMapOf(
@@ -615,6 +719,8 @@ object BadmiFirebaseService {
         "rating" to c.rating,
         "reviewCount" to c.reviewCount,
         "pricePerHour" to c.pricePerHour,
+        "peakPricePerHour" to c.peakPricePerHour,
+        "weekendExtra" to c.weekendExtra,
         "openingHours" to c.openingHours,
         "totalCourts" to c.totalCourts,
         "surfaceType" to c.surfaceType,
@@ -624,28 +730,54 @@ object BadmiFirebaseService {
         "longitude" to c.longitude,
         "hasCoach" to c.hasCoach,
         "phoneNumber" to c.phoneNumber,
+        "ownerId" to c.ownerId,
+        "description" to c.description,
+        "services" to c.services.map { serviceToMap(it) },
+        "bankBin" to c.bankBin,
+        "bankName" to c.bankName,
+        "bankAccount" to c.bankAccount,
+        "bankOwner" to c.bankOwner,
+        "offPeakDiscountPercent" to c.offPeakDiscountPercent,
     )
 
-    private fun mapToCourt(id: String, d: Map<String, Any>) = Court(
-        id = id,
-        name = d["name"] as? String ?: "Sân cầu lông",
-        tag = d["tag"] as? String ?: "Nổi bật",
-        address = d["address"] as? String ?: "",
-        district = d["district"] as? String ?: "TP.HCM",
-        distanceKm = (d["distanceKm"] as? Number)?.toDouble() ?: 2.0,
-        rating = (d["rating"] as? Number)?.toDouble() ?: 4.8,
-        reviewCount = (d["reviewCount"] as? Number)?.toInt() ?: 0,
-        pricePerHour = (d["pricePerHour"] as? Number)?.toInt() ?: 120000,
-        openingHours = d["openingHours"] as? String ?: "06:00 - 23:00",
-        totalCourts = (d["totalCourts"] as? Number)?.toInt() ?: 6,
-        surfaceType = d["surfaceType"] as? String ?: "Thảm tiêu chuẩn BWF",
-        amenities = (d["amenities"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
-        imageRes = d["imageRes"] as? String ?: "img_court_1",
-        latitude = (d["latitude"] as? Number)?.toDouble() ?: 10.7769,
-        longitude = (d["longitude"] as? Number)?.toDouble() ?: 106.7009,
-        hasCoach = d["hasCoach"] as? Boolean ?: false,
-        phoneNumber = d["phoneNumber"] as? String ?: "028 3899 1228",
-    )
+    @Suppress("UNCHECKED_CAST")
+    private fun mapToCourt(id: String, d: Map<String, Any>): Court {
+        val basePrice = (d["pricePerHour"] as? Number)?.toInt() ?: 100000
+        val parsedServices = (d["services"] as? List<*>)
+            ?.mapNotNull { (it as? Map<String, Any?>)?.let { m -> mapToService(m) } }
+            ?.takeIf { it.isNotEmpty() }
+            ?: BadmiSeedData.defaultServicesForCourt(id)
+        return Court(
+            id = id,
+            name = d["name"] as? String ?: "Sân cầu lông",
+            tag = d["tag"] as? String ?: "Đối tác",
+            address = d["address"] as? String ?: "",
+            district = d["district"] as? String ?: "TP.HCM",
+            distanceKm = (d["distanceKm"] as? Number)?.toDouble() ?: 2.0,
+            rating = (d["rating"] as? Number)?.toDouble() ?: 4.8,
+            reviewCount = (d["reviewCount"] as? Number)?.toInt() ?: 0,
+            pricePerHour = basePrice,
+            peakPricePerHour = (d["peakPricePerHour"] as? Number)?.toInt() ?: (basePrice + 20000),
+            weekendExtra = (d["weekendExtra"] as? Number)?.toInt() ?: 15000,
+            openingHours = d["openingHours"] as? String ?: "06:00 - 23:00",
+            totalCourts = (d["totalCourts"] as? Number)?.toInt() ?: 6,
+            surfaceType = d["surfaceType"] as? String ?: "Thảm tiêu chuẩn BWF",
+            amenities = (d["amenities"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            imageRes = d["imageRes"] as? String ?: "img_court_1",
+            latitude = (d["latitude"] as? Number)?.toDouble() ?: 10.7769,
+            longitude = (d["longitude"] as? Number)?.toDouble() ?: 106.7009,
+            hasCoach = d["hasCoach"] as? Boolean ?: false,
+            phoneNumber = d["phoneNumber"] as? String ?: "028 3899 1228",
+            ownerId = d["ownerId"] as? String ?: "user_admin",
+            description = d["description"] as? String ?: "",
+            services = parsedServices,
+            bankBin = d["bankBin"] as? String ?: "970422",
+            bankName = d["bankName"] as? String ?: "MBBank",
+            bankAccount = d["bankAccount"] as? String ?: "1908190228",
+            bankOwner = d["bankOwner"] as? String ?: "BADMISPOT PARTNER",
+            offPeakDiscountPercent = (d["offPeakDiscountPercent"] as? Number)?.toInt() ?: 0,
+        )
+    }
 
     private fun reviewToMap(r: CourtReview) = hashMapOf(
         "id" to r.id,
@@ -680,8 +812,10 @@ object BadmiFirebaseService {
         "date" to b.date,
         "dateKey" to b.dateKey,
         "timeSlot" to b.timeSlot,
+        "selectedSlotTimes" to b.selectedSlotTimes,
         "durationHours" to b.durationHours,
         "totalPrice" to b.totalPrice,
+        "paidAmount" to b.paidAmount,
         "status" to b.status,
         "qrCode" to b.qrCode,
         "paymentMethod" to b.paymentMethod,
@@ -697,82 +831,85 @@ object BadmiFirebaseService {
         "createdAtMillis" to b.createdAtMillis,
     )
 
-    private fun mapToBooking(id: String, d: Map<String, Any>) = BookingItem(
-        id = id,
-        userId = d["userId"] as? String ?: "",
-        bookingCode = d["bookingCode"] as? String ?: "BMSP-0000",
-        courtId = d["courtId"] as? String ?: "court_1",
-        courtName = d["courtName"] as? String ?: "",
-        courtNumber = d["courtNumber"] as? String ?: "Sân 01",
-        address = d["address"] as? String ?: "",
-        date = d["date"] as? String ?: "",
-        dateKey = d["dateKey"] as? String ?: "",
-        timeSlot = d["timeSlot"] as? String ?: "",
-        durationHours = (d["durationHours"] as? Number)?.toInt() ?: 1,
-        totalPrice = (d["totalPrice"] as? Number)?.toInt() ?: 0,
-        status = d["status"] as? String ?: "Sắp tới",
-        qrCode = d["qrCode"] as? String ?: "",
-        paymentMethod = d["paymentMethod"] as? String ?: "",
-        paymentStatus = d["paymentStatus"] as? String ?: "Đã thanh toán",
-        voucherCode = d["voucherCode"] as? String,
-        discountAmount = (d["discountAmount"] as? Number)?.toInt() ?: 0,
-        cancelReason = d["cancelReason"] as? String ?: "",
-        extrasSummary = d["extrasSummary"] as? String ?: "",
-        playerNote = d["playerNote"] as? String ?: "",
-        checkedInAt = d["checkedInAt"] as? String ?: "",
-        customerName = d["customerName"] as? String ?: "",
-        customerPhone = d["customerPhone"] as? String ?: "",
-        createdAtMillis = (d["createdAtMillis"] as? Number)?.toLong() ?: 0L,
+    private fun mapToBooking(id: String, d: Map<String, Any>): BookingItem {
+        val total = (d["totalPrice"] as? Number)?.toInt() ?: 0
+        return BookingItem(
+            id = id,
+            userId = d["userId"] as? String ?: "",
+            bookingCode = d["bookingCode"] as? String ?: "BMSP-0000",
+            courtId = d["courtId"] as? String ?: "court_1",
+            courtName = d["courtName"] as? String ?: "",
+            courtNumber = d["courtNumber"] as? String ?: "Sân 01",
+            address = d["address"] as? String ?: "",
+            date = d["date"] as? String ?: "",
+            dateKey = d["dateKey"] as? String ?: "",
+            timeSlot = d["timeSlot"] as? String ?: "",
+            selectedSlotTimes = (d["selectedSlotTimes"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+            durationHours = (d["durationHours"] as? Number)?.toInt() ?: 1,
+            totalPrice = total,
+            paidAmount = (d["paidAmount"] as? Number)?.toInt() ?: total,
+            status = d["status"] as? String ?: "Sắp tới",
+            qrCode = d["qrCode"] as? String ?: "",
+            paymentMethod = d["paymentMethod"] as? String ?: "",
+            paymentStatus = d["paymentStatus"] as? String ?: "Đã thanh toán",
+            voucherCode = d["voucherCode"] as? String,
+            discountAmount = (d["discountAmount"] as? Number)?.toInt() ?: 0,
+            cancelReason = d["cancelReason"] as? String ?: "",
+            extrasSummary = d["extrasSummary"] as? String ?: "",
+            playerNote = d["playerNote"] as? String ?: "",
+            checkedInAt = d["checkedInAt"] as? String ?: "",
+            customerName = d["customerName"] as? String ?: "",
+            customerPhone = d["customerPhone"] as? String ?: "",
+            createdAtMillis = (d["createdAtMillis"] as? Number)?.toLong() ?: 0L,
+        )
+    }
+
+    private fun memberToMap(m: MatchMemberInfo) = hashMapOf(
+        "userId" to m.userId,
+        "name" to m.name,
+        "nickname" to m.nickname,
+        "avatarUri" to m.avatarUri,
+        "heightCm" to m.heightCm,
+        "skillLevel" to m.skillLevel,
+        "handedness" to m.handedness,
+        "playStyle" to m.playStyle,
+        "strengths" to m.strengths,
+        "weaknesses" to m.weaknesses,
+        "racketModel" to m.racketModel,
+        "bio" to m.bio,
+        "matchesPlayed" to m.matchesPlayed,
+        "punctualityRate" to m.punctualityRate,
+        "phone" to m.phone,
+        "isHost" to m.isHost,
     )
 
-    private fun orderToMap(o: OrderItem) = hashMapOf(
-        "id" to o.id,
-        "userId" to o.userId,
-        "orderCode" to o.orderCode,
-        "itemsSummary" to o.itemsSummary,
-        "totalItems" to o.totalItems,
-        "subtotal" to o.subtotal,
-        "shippingFee" to o.shippingFee,
-        "discountAmount" to o.discountAmount,
-        "totalPrice" to o.totalPrice,
-        "paymentMethod" to o.paymentMethod,
-        "shippingAddress" to o.shippingAddress,
-        "receiverName" to o.receiverName,
-        "receiverPhone" to o.receiverPhone,
-        "status" to o.status,
-        "createdAt" to o.createdAt,
-        "voucherCode" to o.voucherCode,
-        "cancelReason" to o.cancelReason,
-        "createdAtMillis" to o.createdAtMillis,
-    )
-
-    private fun mapToOrder(id: String, d: Map<String, Any>) = OrderItem(
-        id = id,
+    private fun mapToMember(d: Map<String, Any?>) = MatchMemberInfo(
         userId = d["userId"] as? String ?: "",
-        orderCode = d["orderCode"] as? String ?: "ORD-0000",
-        itemsSummary = d["itemsSummary"] as? String ?: "",
-        totalItems = (d["totalItems"] as? Number)?.toInt() ?: 1,
-        subtotal = (d["subtotal"] as? Number)?.toInt() ?: 0,
-        shippingFee = (d["shippingFee"] as? Number)?.toInt() ?: 30000,
-        discountAmount = (d["discountAmount"] as? Number)?.toInt() ?: 0,
-        totalPrice = (d["totalPrice"] as? Number)?.toInt() ?: 0,
-        paymentMethod = d["paymentMethod"] as? String ?: "",
-        shippingAddress = d["shippingAddress"] as? String ?: "",
-        receiverName = d["receiverName"] as? String ?: "",
-        receiverPhone = d["receiverPhone"] as? String ?: "",
-        status = d["status"] as? String ?: "Đang chuẩn bị hàng",
-        createdAt = d["createdAt"] as? String ?: "",
-        voucherCode = d["voucherCode"] as? String,
-        cancelReason = d["cancelReason"] as? String ?: "",
-        createdAtMillis = (d["createdAtMillis"] as? Number)?.toLong() ?: 0L,
+        name = d["name"] as? String ?: "Người chơi",
+        nickname = d["nickname"] as? String ?: "",
+        avatarUri = d["avatarUri"] as? String ?: "",
+        heightCm = (d["heightCm"] as? Number)?.toInt() ?: 172,
+        skillLevel = d["skillLevel"] as? String ?: "Trung bình",
+        handedness = d["handedness"] as? String ?: "Tay phải",
+        playStyle = d["playStyle"] as? String ?: "Công thủ toàn diện",
+        strengths = d["strengths"] as? String ?: "",
+        weaknesses = d["weaknesses"] as? String ?: "",
+        racketModel = d["racketModel"] as? String ?: "",
+        bio = d["bio"] as? String ?: "",
+        matchesPlayed = (d["matchesPlayed"] as? Number)?.toInt() ?: 0,
+        punctualityRate = (d["punctualityRate"] as? Number)?.toInt() ?: 95,
+        phone = d["phone"] as? String ?: "",
+        isHost = d["isHost"] as? Boolean ?: false,
     )
 
     private fun matchToMap(m: MatchItem) = hashMapOf(
         "id" to m.id,
         "title" to m.title,
+        "courtId" to m.courtId,
         "courtName" to m.courtName,
         "address" to m.address,
         "date" to m.date,
+        "dateKey" to m.dateKey,
         "time" to m.time,
         "format" to m.format,
         "skillLevel" to m.skillLevel,
@@ -785,17 +922,22 @@ object BadmiFirebaseService {
         "status" to m.status,
         "participants" to m.participants,
         "participantIds" to m.participantIds,
+        "memberProfiles" to m.memberProfiles.map { memberToMap(it) },
         "ratedByUserIds" to m.ratedByUserIds,
+        "linkedBookingId" to m.linkedBookingId,
         "startEpochMillis" to m.startEpochMillis,
         "createdAtMillis" to m.createdAtMillis,
     )
 
+    @Suppress("UNCHECKED_CAST")
     private fun mapToMatch(id: String, d: Map<String, Any>) = MatchItem(
         id = id,
         title = d["title"] as? String ?: "",
+        courtId = d["courtId"] as? String ?: "",
         courtName = d["courtName"] as? String ?: "",
         address = d["address"] as? String ?: "",
         date = d["date"] as? String ?: "",
+        dateKey = d["dateKey"] as? String ?: "",
         time = d["time"] as? String ?: "",
         format = d["format"] as? String ?: "Đánh đôi",
         skillLevel = d["skillLevel"] as? String ?: "Trung bình",
@@ -808,7 +950,11 @@ object BadmiFirebaseService {
         status = d["status"] as? String ?: "Đang tìm người",
         participants = (d["participants"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
         participantIds = (d["participantIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+        memberProfiles = (d["memberProfiles"] as? List<*>)
+            ?.mapNotNull { (it as? Map<String, Any?>)?.let { m -> mapToMember(m) } }
+            ?: emptyList(),
         ratedByUserIds = (d["ratedByUserIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
+        linkedBookingId = d["linkedBookingId"] as? String ?: "",
         startEpochMillis = (d["startEpochMillis"] as? Number)?.toLong() ?: 0L,
         createdAtMillis = (d["createdAtMillis"] as? Number)?.toLong() ?: 0L,
     )

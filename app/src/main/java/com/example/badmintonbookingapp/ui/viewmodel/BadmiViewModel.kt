@@ -5,25 +5,25 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModel
 import com.example.badmintonbookingapp.data.BadmiRepository
 import com.example.badmintonbookingapp.model.AppSettings
-import com.example.badmintonbookingapp.model.BookingAddOnOption
 import com.example.badmintonbookingapp.model.BookingDraft
 import com.example.badmintonbookingapp.model.BookingItem
 import com.example.badmintonbookingapp.model.CancelPolicy
-import com.example.badmintonbookingapp.model.CartItem
 import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtFilterCriteria
+import com.example.badmintonbookingapp.model.CourtServiceItem
 import com.example.badmintonbookingapp.model.ManagerDashboardSummary
 import com.example.badmintonbookingapp.model.MatchItem
 import com.example.badmintonbookingapp.model.NotificationItem
-import com.example.badmintonbookingapp.model.OrderItem
-import com.example.badmintonbookingapp.model.ProductItem
+import com.example.badmintonbookingapp.model.PaymentPurpose
+import com.example.badmintonbookingapp.model.SlotLockInfo
+import com.example.badmintonbookingapp.model.SlotLockType
 import com.example.badmintonbookingapp.model.UserProfile
 import com.example.badmintonbookingapp.model.VoucherItem
 import com.example.badmintonbookingapp.util.UserLocationState
 
 /**
  * Lifecycle-aware MVVM ViewModel coordinating UI state and user intents
- * between Jetpack Compose screens, Firebase Cloud Backend, GPS Location, and offline cache.
+ * between Partner Court Manager Mode, Player Mode, Firebase Cloud Backend, GPS, and SQLite cache.
  */
 class BadmiViewModel(
     private val repository: BadmiRepository = BadmiRepository
@@ -39,15 +39,14 @@ class BadmiViewModel(
     val courts: List<Court> get() = repository.courtsState
     val bookingDraft: BookingDraft get() = repository.bookingDraftState.value
     val courtFilter: CourtFilterCriteria get() = repository.courtFilterState.value
-    val bookingAddOns: List<BookingAddOnOption> get() = repository.getBookingAddOns()
 
     val bookings: List<BookingItem> get() = repository.bookingsState
     val matches: List<MatchItem> get() = repository.matchesState
-    val products: List<ProductItem> get() = repository.productsState
-    val cartItems: List<CartItem> get() = repository.cartItemsState
-    val orders: List<OrderItem> get() = repository.ordersState
     val vouchers: List<VoucherItem> get() = repository.vouchersState
     val notifications: List<NotificationItem> get() = repository.getNotifications()
+
+    fun getServicesForCourt(courtId: String): List<CourtServiceItem> =
+        repository.getServicesForCourt(courtId)
 
     // GPS Location Actions
     fun refreshUserLocation(context: Context) = repository.refreshUserLocation(context)
@@ -78,22 +77,50 @@ class BadmiViewModel(
     fun switchAccountForDemo(userId: String): Boolean = repository.switchAccountForDemo(userId)
     fun logout() = repository.logout()
 
-    // Booking & Manager Check-in Actions
+    // Booking, Slot Lock & Manager Check-in Actions
     fun toggleFavorite(courtId: String): Boolean = repository.toggleFavorite(courtId)
-    fun toggleDraftAddOn(addOnId: String) = repository.toggleBookingDraftAddOn(addOnId)
+    fun toggleDraftAddOn(serviceId: String) = repository.toggleBookingDraftAddOn(serviceId)
+    fun updateDraftServiceQuantity(serviceId: String, qty: Int) =
+        repository.updateBookingDraftServiceQuantity(serviceId, qty)
+    fun updateDraftRepeatWeeks(weeks: Int) = repository.updateBookingDraftRepeatWeeks(weeks)
     fun updateDraftNote(note: String) = repository.updateBookingDraftNote(note)
 
-    suspend fun confirmDraftBookingAtomic(paymentMethod: String): Result<BookingItem> =
-        repository.confirmDraftBookingAtomic(paymentMethod)
+    suspend fun confirmDraftBookingAtomic(
+        paymentMethod: String,
+        purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
+    ): Result<BookingItem> = repository.confirmDraftBookingAtomic(paymentMethod, purpose)
 
-    fun confirmDraftBooking(paymentMethod: String): BookingItem =
-        repository.confirmDraftBooking(paymentMethod)
+    fun confirmDraftBooking(
+        paymentMethod: String,
+        purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
+    ): BookingItem = repository.confirmDraftBooking(paymentMethod, purpose)
+
+    fun rescheduleBooking(
+        bookingId: String,
+        newCourtNumber: String,
+        newDateLabel: String,
+        newDateKey: String,
+        newSelectedSlots: List<String>,
+    ): Result<BookingItem> =
+        repository.rescheduleBooking(bookingId, newCourtNumber, newDateLabel, newDateKey, newSelectedSlots)
+
+    fun lockSlotByManager(
+        courtId: String,
+        courtNumber: String,
+        dateKey: String,
+        timeSlot: String,
+        lockType: SlotLockType,
+        note: String = "",
+    ): Result<SlotLockInfo> = repository.lockSlotByManager(courtId, courtNumber, dateKey, timeSlot, lockType, note)
+
+    fun unlockSlotByManager(courtId: String, courtNumber: String, dateKey: String, timeSlot: String): Boolean =
+        repository.unlockSlotByManager(courtId, courtNumber, dateKey, timeSlot)
 
     fun confirmBookingPayment(bookingId: String): Boolean =
         repository.confirmBookingPayment(bookingId)
 
-    fun cancelBooking(bookingId: String, reason: String): Boolean =
-        repository.cancelBooking(bookingId, reason)
+    fun cancelBooking(bookingId: String, reason: String, byManager: Boolean = false): Boolean =
+        repository.cancelBooking(bookingId, reason, byManager)
 
     fun getCancelPolicy(bookingId: String): CancelPolicy =
         repository.getCancelPolicy(bookingId)
@@ -101,16 +128,12 @@ class BadmiViewModel(
     fun checkInByCodeOrQr(codeOrQr: String): Result<BookingItem> =
         repository.checkInBookingByCodeOrQr(codeOrQr)
 
-    fun getManagerSummary(): ManagerDashboardSummary =
-        repository.getManagerDashboardSummary()
+    fun getManagerSummary(courtIdFilter: String = "ALL", periodDays: Int = 0): ManagerDashboardSummary =
+        repository.getManagerDashboardSummary(courtIdFilter, periodDays)
 
-    // Shop & Voucher Actions
+    // Voucher & Loyalty Actions
     fun claimPromoCode(code: String): Result<VoucherItem> = repository.claimPromoCode(code)
-
-    fun cancelOrder(orderId: String, reason: String = "Đổi ý / đặt nhầm sản phẩm"): Boolean =
-        repository.cancelOrder(orderId, reason)
-
-    fun advanceOrderStatus(orderId: String): Boolean = repository.advanceOrderStatus(orderId)
+    fun redeemLoyaltyVoucher(): Result<VoucherItem> = repository.redeemLoyaltyVoucher()
 
     fun updateSettings(
         notificationsEnabled: Boolean = appSettings.notificationsEnabled,

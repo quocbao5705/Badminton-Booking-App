@@ -14,7 +14,7 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Kiểm thử phần đặt sân & thanh toán (phân công: Nguyễn Trọng Kim).
+ * Kiểm thử phần đặt sân, giá giờ cao điểm/cuối tuần, cọc 30%, đổi lịch & hủy sân (nhánh Kim).
  * Dùng ngày cố định trong tương lai để kết quả không phụ thuộc ngày chạy test:
  * 2030-01-07 là Thứ Hai, 2030-01-05 là Thứ Bảy.
  */
@@ -34,27 +34,36 @@ class BookingPaymentTest {
     @Test
     fun paymentPurpose_mapsRouteValuesBothWays() {
         assertEquals("booking", PaymentPurpose.COURT_BOOKING.routeValue)
-        assertEquals("shop", PaymentPurpose.SHOP_ORDER.routeValue)
-        assertEquals(PaymentPurpose.SHOP_ORDER, PaymentPurpose.fromRoute("shop"))
+        assertEquals("deposit", PaymentPurpose.DEPOSIT_30.routeValue)
+        assertEquals(PaymentPurpose.DEPOSIT_30, PaymentPurpose.fromRoute("deposit"))
         assertEquals(PaymentPurpose.COURT_BOOKING, PaymentPurpose.fromRoute("booking"))
-        // Giá trị lạ hoặc thiếu thì mặc định là đặt sân, không làm crash màn hình.
+        // Giá trị lạ hoặc thiếu thì mặc định là đặt sân 100%, không làm crash màn hình.
         assertEquals(PaymentPurpose.COURT_BOOKING, PaymentPurpose.fromRoute(null))
         assertEquals(PaymentPurpose.COURT_BOOKING, PaymentPurpose.fromRoute("abc"))
     }
 
     @Test
-    fun slotPrice_dependsOnHourAndWeekend() {
+    fun slotPrice_generatesFullOpeningHoursAndTieredWeekendPricing() {
         val c = court()
         val weekday = BadmiRepository.getTimeSlotsForCourt(c, "Sân 01", weekdayKey)
         val weekend = BadmiRepository.getTimeSlotsForCourt(c, "Sân 01", weekendKey)
 
-        val prime = weekday.first { it.time == "18:00 - 19:00" }
-        val morning = weekday.first { it.time == "06:00 - 07:00" }
-        assertEquals(c.pricePerHour, prime.price)
-        assertEquals((c.pricePerHour - 25000).coerceAtLeast(60000), morning.price)
+        // Mở thông suốt từ giờ mở cửa đến đóng cửa (bao gồm cả khung trưa/chiều 10:00 - 17:00)
+        assertTrue(weekday.any { it.time == "10:00 - 11:00" })
+        assertTrue(weekday.any { it.time == "14:00 - 15:00" })
 
-        // Cuối tuần cộng thêm 15.000đ cho mọi khung giờ.
-        weekday.zip(weekend).forEach { (wd, we) -> assertEquals(wd.price + 15000, we.price) }
+        val morning = weekday.first { it.time == "06:00 - 07:00" }
+        val daytime = weekday.first { it.time == "10:00 - 11:00" }
+        val prime = weekday.first { it.time == "18:00 - 19:00" }
+
+        assertEquals((c.pricePerHour - 15000).coerceAtLeast(60000), morning.price)
+        assertEquals(c.pricePerHour, daytime.price)
+        assertEquals(c.peakPricePerHour, prime.price)
+
+        // Cuối tuần cộng thêm phụ phí weekendExtra của từng sân đối tác.
+        weekday.zip(weekend).forEach { (wd, we) ->
+            assertEquals(wd.price + c.weekendExtra, we.price)
+        }
     }
 
     @Test
@@ -68,7 +77,7 @@ class BookingPaymentTest {
     }
 
     @Test
-    fun prepareDraft_appliesVoucherAndNeverGoesNegative() {
+    fun prepareDraft_appliesVoucherAndDeposit30Calculation() {
         val c = court()
         val slots = BadmiRepository.getTimeSlotsForCourt(c, "Sân 01", weekdayKey)
             .filter { it.time == "18:00 - 19:00" || it.time == "19:00 - 20:00" }
@@ -79,24 +88,77 @@ class BookingPaymentTest {
         assertEquals(raw, draft.rawAmount)
         assertEquals((raw - draft.discountAmount).coerceAtLeast(0), draft.finalAmount)
         if (draft.voucherCode != null) assertTrue(draft.discountAmount > 0)
+
+        // Kiểm tra đặt cọc 30% ghi nhận số tiền đã cọc và phần còn lại thu tại quầy
+        val depositBooking = BadmiData.confirmDraftBooking("Chuyển khoản VietQR 24/7", PaymentPurpose.DEPOSIT_30)
+        assertEquals("Chờ duyệt cọc 30%", depositBooking.paymentStatus)
+        assertEquals(draft.depositAmount, depositBooking.paidAmount)
+        assertEquals(depositBooking.totalPrice - depositBooking.paidAmount, depositBooking.remainingAtCounter)
+        assertTrue(depositBooking.remainingAtCounter > 0)
+
+        // Chủ sân duyệt cọc 30% -> chuyển sang "Đã đặt cọc 30%", số tiền còn lại thu khi check-in
+        assertTrue(BadmiData.confirmBookingPayment(depositBooking.id))
+        assertEquals("Đã đặt cọc 30%", BadmiData.getBookingById(depositBooking.id)!!.paymentStatus)
     }
 
     @Test
     fun confirmDraft_rejectsDoubleBookingOfSameSlot() = runBlocking {
         val c = court()
         val slot = "18:00 - 19:00"
-        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.pricePerHour)
+        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.peakPricePerHour)
         val first = BadmiData.confirmDraftBookingAtomic("Tiền mặt tại quầy")
         assertTrue(first.isSuccess)
         assertTrue(BadmiRepository.isSlotBooked(c.id, "Sân 01", weekdayKey, slot))
 
-        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.pricePerHour)
+        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.peakPricePerHour)
         val second = BadmiData.confirmDraftBookingAtomic("Tiền mặt tại quầy")
         assertTrue(second.isFailure)
 
         // Sân khác cùng giờ vẫn đặt được.
-        BadmiData.prepareBookingDraft(c, "Sân 02", "Thứ Hai", weekdayKey, listOf(slot), c.pricePerHour)
+        BadmiData.prepareBookingDraft(c, "Sân 02", "Thứ Hai", weekdayKey, listOf(slot), c.peakPricePerHour)
         assertTrue(BadmiData.confirmDraftBookingAtomic("Tiền mặt tại quầy").isSuccess)
+    }
+
+    @Test
+    fun recurringWeeklyBooking_locksAllWeeksAndRejectsFutureWeekConflict() = runBlocking {
+        val c = court()
+        val slot = "20:00 - 21:00"
+        val (week2Key, _) = BadmiDateUtils.addDaysToDateKey(weekdayKey, 7)
+
+        BadmiData.prepareBookingDraft(
+            court = c,
+            courtNumber = "Sân 04",
+            dateLabel = "Thứ Hai, 07/01/2030",
+            dateKey = weekdayKey,
+            selectedSlots = listOf(slot),
+            rawAmount = c.peakPricePerHour,
+            repeatWeeks = 2
+        )
+        val res = BadmiData.confirmDraftBookingAtomic("Chuyển khoản VietQR 24/7")
+        assertTrue(res.isSuccess)
+        assertTrue(BadmiRepository.isSlotBooked(c.id, "Sân 04", weekdayKey, slot))
+        assertTrue(BadmiRepository.isSlotBooked(c.id, "Sân 04", week2Key, slot))
+    }
+
+    @Test
+    fun rescheduleBooking_swapsSlotsWhenBeforeFourHours() {
+        val c = court()
+        val oldSlot = "18:00 - 19:00"
+        val newSlot = "19:00 - 20:00"
+        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai, 07/01/2030", weekdayKey, listOf(oldSlot), c.peakPricePerHour)
+        val bk = BadmiData.confirmDraftBooking("Chuyển khoản VietQR 24/7")
+        assertTrue(BadmiRepository.isSlotBooked(c.id, "Sân 01", weekdayKey, oldSlot))
+
+        val moved = BadmiData.rescheduleBooking(
+            bookingId = bk.id,
+            newCourtNumber = "Sân 02",
+            newDateLabel = "Thứ Hai, 07/01/2030",
+            newDateKey = weekdayKey,
+            newSelectedSlots = listOf(newSlot)
+        )
+        assertTrue(moved.isSuccess)
+        assertFalse(BadmiRepository.isSlotBooked(c.id, "Sân 01", weekdayKey, oldSlot))
+        assertTrue(BadmiRepository.isSlotBooked(c.id, "Sân 02", weekdayKey, newSlot))
     }
 
     @Test
@@ -141,7 +203,7 @@ class BookingPaymentTest {
     fun cancelBooking_refundsAccordingToPolicyAndFreesSlots() {
         val c = court()
         val slot = "18:00 - 19:00"
-        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.pricePerHour)
+        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.peakPricePerHour)
         val early = BadmiData.confirmDraftBooking("Chuyển khoản VietQR 24/7")
         val start = BadmiDateUtils.bookingStartMillis(weekdayKey, slot)!!
 
@@ -156,13 +218,13 @@ class BookingPaymentTest {
         assertFalse(BadmiRepository.cancelBooking(early.id, "test", nowMillis = start - 10 * hourMs))
 
         // Đặt lại rồi hủy sớm: hoàn 100%.
-        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.pricePerHour)
+        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.peakPricePerHour)
         val again = BadmiData.confirmDraftBooking("Chuyển khoản VietQR 24/7")
         assertTrue(BadmiRepository.cancelBooking(again.id, "test", nowMillis = start - 10 * hourMs))
         assertEquals("Đã hoàn tiền 100%", BadmiData.getBookingById(again.id)!!.paymentStatus)
 
         // Đã tới giờ chơi: người chơi không tự hủy được, quản lý vẫn hủy hộ được.
-        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.pricePerHour)
+        BadmiData.prepareBookingDraft(c, "Sân 01", "Thứ Hai", weekdayKey, listOf(slot), c.peakPricePerHour)
         val late = BadmiData.confirmDraftBooking("Tiền mặt tại quầy")
         assertFalse(BadmiRepository.cancelBooking(late.id, "test", nowMillis = start + hourMs))
         assertTrue(BadmiRepository.cancelBooking(late.id, "test", byManager = true, nowMillis = start + hourMs))
@@ -176,7 +238,7 @@ class BookingPaymentTest {
         val raw = BadmiRepository.getTimeSlotsForCourt(c, "Sân 03", weekdayKey)
             .filter { it.time in slots }.sumOf { it.price }
         BadmiData.prepareBookingDraft(c, "Sân 03", "Thứ Hai", weekdayKey, slots, raw)
-        val code = BadmiData.currentBookingDraft.voucherCode ?: return // seed không có voucher hợp lệ thì bỏ qua
+        val code = BadmiData.currentBookingDraft.voucherCode ?: return
         val usesBefore = BadmiData.sampleVouchers.first { it.code == code }.remainingUses
 
         val booking = BadmiData.confirmDraftBooking("Chuyển khoản VietQR 24/7")

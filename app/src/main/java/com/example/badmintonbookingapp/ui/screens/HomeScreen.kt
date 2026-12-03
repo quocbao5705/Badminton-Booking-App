@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -44,17 +45,31 @@ fun HomeScreen(
     onNavigateToMatchDetail: (String) -> Unit,
     onNavigateToCreateMatch: () -> Unit,
     onNavigateToMatches: () -> Unit,
+    onNavigateToMap: () -> Unit = {},
     onNavigateToNotifications: () -> Unit,
     onNavigateToSearch: () -> Unit,
     onNavigateToSearchResults: () -> Unit,
-    onNavigateToShop: () -> Unit,
     onNavigateToVouchers: () -> Unit,
-    onNavigateToManagerDashboard: () -> Unit = {}
+    onNavigateToManagerDashboard: () -> Unit = {},
+    onNavigateToBookingDetail: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryIndex by remember { mutableIntStateOf(0) }
-    val categories = listOf("Tất cả", "Gần bạn", "Sân thảm BWF", "Có HLV", "Mở 24/7", "Giá tốt")
+    val categories = listOf(
+        "Tất cả",
+        "Bình Thạnh",
+        "Quận 1",
+        "Gò Vấp",
+        "Tân Bình",
+        "Quận 7",
+        "Phú Nhuận",
+        "Thủ Đức",
+        "Còn trống tối nay",
+        "Có thuê vợt/giày",
+        "Giá tốt"
+    )
+    val isGuest = !BadmiData.isLoggedIn
     val user = BadmiData.sampleUser
     val userLocation = BadmiData.userLocation
     val isOnline by rememberIsNetworkAvailable()
@@ -62,11 +77,9 @@ fun HomeScreen(
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        // Always refresh: uses real GPS if granted, or safely falls back to default TP.HCM (10.7769, 106.7009)
         BadmiData.refreshUserLocation(context)
     }
 
-    // Request real GPS once on entering Home if permission isn't granted yet
     LaunchedEffect(Unit) {
         if (BadmiLocationHelper.hasLocationPermission(context)) {
             BadmiData.refreshUserLocation(context)
@@ -113,7 +126,7 @@ fun HomeScreen(
             }
         }
 
-        // Top Header
+        // Top Header (Clean player greeting — no waving-hand icon, real avatar ring)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -122,23 +135,16 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .background(BadmiPrimaryContainer, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = user.name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "B",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = BadmiTextAccent
-                    )
-                }
+                BadmiUserAvatar(
+                    name = user.name,
+                    avatarUri = user.avatarUri,
+                    size = 46.dp,
+                    ringColor = BadmiPrimary
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "Chào ${user.name} 👋",
+                        text = if (isGuest) "Khám phá 10 sân cầu lông" else "Xin chào, ${user.displayName}",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = BadmiTextPrimary,
@@ -185,6 +191,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .size(42.dp)
                     .background(BadmiSurface, CircleShape)
+                    .border(1.dp, BadmiBorderLight, CircleShape)
                     .clip(CircleShape)
             ) {
                 if (unreadCount > 0) {
@@ -211,34 +218,6 @@ fun HomeScreen(
             }
         }
 
-        if (user.isManager) {
-            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                BadmiCard(onClick = onNavigateToManagerDashboard) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = Icons.Default.QrCodeScanner,
-                                contentDescription = null,
-                                tint = BadmiPrimary,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text("Quầy Quản lý Sân & Check-in QR", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
-                                Text("Soát vé khách, duyệt CK, quản lý sân & đơn hàng", fontSize = 11.sp, color = BadmiTextSecondary)
-                            }
-                        }
-                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = BadmiPrimary)
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
         // Search Bar
         Box(
             modifier = Modifier
@@ -248,13 +227,14 @@ fun HomeScreen(
             BadmiSearchBar(
                 query = searchQuery,
                 onQueryChange = { searchQuery = it },
+                placeholder = "Tìm 10 sân đối tác, quận (Bình Thạnh, Q1, Gò Vấp)...",
                 onFilterClick = onNavigateToSearch
             )
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Hero Banner Promo
+        // Hero Banner
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -268,32 +248,32 @@ fun HomeScreen(
                 )
                 .clickable {
                     val nearestId = BadmiData.getSortedCourts().firstOrNull()?.id ?: "court_1"
-                    onNavigateToCourtDetail(nearestId)
+                    onNavigateToBookingSlot(nearestId)
                 }
                 .padding(18.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.74f),
+                    .fillMaxWidth(0.76f),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 BadmiBadge(
-                    text = "Ưu đãi tuần này",
+                    text = "5 Sân Đối tác chính thức",
                     containerColor = Color.White.copy(alpha = 0.22f),
                     contentColor = BadmiTextWhite
                 )
                 Column {
                     Text(
-                        text = "Đặt sân nhanh chỉ 3 chạm",
+                        text = "Xem giờ trống & Ghép trận thật",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         color = BadmiTextWhite
                     )
                     Text(
-                        text = "Nhập mã TANTHU30K giảm 30K đơn đầu",
+                        text = "Đặt sân tức thì • Thuê vợt/cầu ngay tại quầy",
                         fontSize = 12.sp,
-                        color = BadmiTextWhite.copy(alpha = 0.9f)
+                        color = BadmiTextWhite.copy(alpha = 0.92f)
                     )
                 }
                 Surface(
@@ -302,7 +282,7 @@ fun HomeScreen(
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
                     Text(
-                        text = "Đặt sân gần nhất →",
+                        text = "Xem khung giờ trống ngay →",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = BadmiPrimaryDark,
@@ -322,9 +302,118 @@ fun HomeScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        // Quick Action Shortcuts
+        val upcomingBooking = if (BadmiData.isLoggedIn) {
+            BadmiData.sampleBookings.firstOrNull { it.status == "Sắp tới" }
+        } else null
+        if (upcomingBooking != null) {
+            val linkedCourt = BadmiData.sampleCourts.find { it.id == upcomingBooking.courtId }
+            BadmiCard(
+                modifier = Modifier.padding(horizontal = 20.dp),
+                accentBorderColor = BadmiPrimary,
+                onClick = { onNavigateToBookingDetail(upcomingBooking.id) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            color = BadmiPrimaryLight,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.EventAvailable,
+                                    contentDescription = null,
+                                    tint = BadmiPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Lịch sắp ra sân • ${upcomingBooking.date}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BadmiPrimary
+                            )
+                            Text(
+                                text = upcomingBooking.courtName,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BadmiTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${upcomingBooking.timeSlot} • ${upcomingBooking.courtNumber}",
+                                fontSize = 12.sp,
+                                color = BadmiTextSecondary
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (linkedCourt != null) {
+                            IconButton(
+                                onClick = {
+                                    BadmiLocationHelper.openGoogleMapsDirections(
+                                        context,
+                                        linkedCourt.latitude,
+                                        linkedCourt.longitude,
+                                        linkedCourt.name
+                                    )
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(BadmiSurfaceVariant, CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Directions,
+                                    contentDescription = "Chỉ đường",
+                                    tint = BadmiTextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            color = BadmiPrimary,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.clickable { onNavigateToBookingDetail(upcomingBooking.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.QrCode2,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Vé QR",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // Quick Action Shortcuts (100% Booking & Community Focused)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -339,18 +428,18 @@ fun HomeScreen(
                 onClick = onNavigateToSearchResults
             )
             QuickActionItem(
+                icon = Icons.Default.Map,
+                label = "Bản đồ sân",
+                bgColor = BadmiOrangeLight,
+                iconColor = BadmiOrange,
+                onClick = onNavigateToMap
+            )
+            QuickActionItem(
                 icon = Icons.Default.Groups,
                 label = "Ghép trận",
                 bgColor = BadmiMintSoft,
                 iconColor = BadmiTextAccent,
                 onClick = onNavigateToMatches
-            )
-            QuickActionItem(
-                icon = Icons.Default.ShoppingBag,
-                label = "Cửa hàng",
-                bgColor = BadmiOrangeLight,
-                iconColor = BadmiOrange,
-                onClick = onNavigateToShop
             )
             QuickActionItem(
                 icon = Icons.Default.ConfirmationNumber,
@@ -380,9 +469,9 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Section: Sân nổi bật gần bạn (sorted by real GPS distance!)
+        // Section: Sân đối tác gần bạn
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -391,13 +480,13 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Sân gần vị trí của bạn",
+                text = "Sân đối tác gần bạn",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
             Text(
-                text = "Xem tất cả",
+                text = "Xem tất cả (${BadmiData.sampleCourts.size})",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BadmiPrimary,
@@ -415,12 +504,11 @@ fun HomeScreen(
                     court.address.contains(searchQuery, ignoreCase = true) ||
                     court.district.contains(searchQuery, ignoreCase = true)
                 val matchesCategory = when (selectedCategory) {
-                    "Sân thảm BWF" -> court.surfaceType.contains("BWF", ignoreCase = true)
-                    "Gần bạn" -> court.distanceKm <= 5.0
-                    "Có HLV" -> court.hasCoach || court.amenities.any { it.contains("HLV", ignoreCase = true) }
-                    "Giá tốt" -> court.pricePerHour <= 120000
-                    "Mở 24/7" -> court.openingHours.contains("23:") || court.openingHours.contains("24:")
-                    else -> true
+                    "Tất cả" -> true
+                    "Còn trống tối nay" -> BadmiData.repository.hasAvailableEveningSlotToday(court)
+                    "Có thuê vợt/giày" -> court.services.any { it.isAvailable && it.category == "Cho thuê" }
+                    "Giá tốt" -> court.pricePerHour <= 105000
+                    else -> court.district.equals(selectedCategory, ignoreCase = true)
                 }
                 matchesSearch && matchesCategory
             }
@@ -441,13 +529,13 @@ fun HomeScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Không tìm thấy sân phù hợp",
+                            text = "Không có sân khớp tiêu chí đang chọn",
                             fontWeight = FontWeight.Bold,
                             color = BadmiTextPrimary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Hãy thử từ khóa khác hoặc đặt lại bộ lọc",
+                            text = "Hãy chọn quận hoặc bộ lọc khác để xem 10 sân đối tác",
                             fontSize = 12.sp,
                             color = BadmiTextSecondary
                         )
@@ -461,7 +549,7 @@ fun HomeScreen(
                     }
                 }
             } else {
-                filteredCourts.take(4).forEach { court ->
+                filteredCourts.forEach { court ->
                     CourtSummaryCard(
                         court = court,
                         onClick = { onNavigateToCourtDetail(court.id) },
@@ -473,7 +561,7 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Section: Trận đấu đang tìm người
+        // Section: Kèo ghép trận đang tìm người
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -482,13 +570,13 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Trận đấu đang tìm người",
+                text = "Kèo giao lưu đang tìm người",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
             Text(
-                text = "Tạo trận",
+                text = "+ Tạo kèo",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = BadmiPrimary,
@@ -504,12 +592,15 @@ fun HomeScreen(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            BadmiData.getAvailableMatches().take(2).forEach { match ->
-                MatchSummaryCard(
-                    match = match,
-                    onClick = { onNavigateToMatchDetail(match.id) }
-                )
-            }
+            BadmiData.getAvailableMatches()
+                .sortedByDescending { it.isUrgent }
+                .take(3)
+                .forEach { match ->
+                    MatchSummaryCard(
+                        match = match,
+                        onClick = { onNavigateToMatchDetail(match.id) }
+                    )
+                }
         }
     }
 }
@@ -555,6 +646,9 @@ fun CourtSummaryCard(
     onClick: () -> Unit,
     onBookClick: () -> Unit
 ) {
+    val openHoursToday = BadmiData.countOpenHourWindowsToday(court)
+    val activeServiceCount = court.services.count { it.isAvailable }
+
     BadmiCard(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -562,8 +656,9 @@ fun CourtSummaryCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(92.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(98.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, BadmiBorderLight, RoundedCornerShape(14.dp))
                     .background(BadmiPrimaryContainer),
                 contentAlignment = Alignment.Center
             ) {
@@ -572,9 +667,20 @@ fun CourtSummaryCard(
                     contentDescription = court.name,
                     modifier = Modifier.fillMaxSize()
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                            )
+                        )
+                )
                 Surface(
-                    color = BadmiPrimaryDark.copy(alpha = 0.9f),
-                    shape = RoundedCornerShape(bottomStart = 8.dp),
+                    color = BadmiPrimaryDark.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(bottomStart = 10.dp),
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     Text(
@@ -583,6 +689,26 @@ fun CourtSummaryCard(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = null,
+                        tint = BadmiStar,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "${court.rating}",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -622,14 +748,36 @@ fun CourtSummaryCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = court.address,
-                    fontSize = 12.sp,
+                    text = "${court.district} • ${court.totalCourts} sân • ${court.surfaceType}",
+                    fontSize = 11.sp,
                     color = BadmiTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BadmiBadge(
+                        text = if (openHoursToday > 0) "Còn $openHoursToday giờ trống hôm nay" else "Kín lịch hôm nay",
+                        containerColor = if (openHoursToday > 0) BadmiMintSoft else BadmiDangerLight,
+                        contentColor = if (openHoursToday > 0) BadmiTextAccent else BadmiDanger
+                    )
+                    if (court.offPeakDiscountPercent > 0) {
+                        BadmiBadge(
+                            text = "-${court.offPeakDiscountPercent}% giờ trưa",
+                            containerColor = BadmiOrangeLight,
+                            contentColor = BadmiOrange
+                        )
+                    } else if (activeServiceCount > 0) {
+                        BadmiBadge(
+                            text = "$activeServiceCount dịch vụ tại sân",
+                            containerColor = BadmiSurfaceVariant,
+                            contentColor = BadmiTextSecondary
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
@@ -638,7 +786,7 @@ fun CourtSummaryCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${formatCurrency(court.pricePerHour)}/giờ",
+                        text = "Từ ${formatCurrency(court.pricePerHour)}/h",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = BadmiPrimary
@@ -650,7 +798,7 @@ fun CourtSummaryCard(
                         modifier = Modifier.clickable { onBookClick() }
                     ) {
                         Text(
-                            text = "Đặt ngay",
+                            text = "Chọn giờ",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BadmiPrimary,
@@ -668,100 +816,224 @@ fun MatchSummaryCard(
     match: MatchItem,
     onClick: () -> Unit
 ) {
-    val currentUserId = BadmiData.sampleUser.id
-    val joined = match.isJoinedBy(currentUserId)
+    val currentUser = BadmiData.sampleUser
+    val joined = match.isJoinedBy(currentUser.id)
+    val skillMatched = BadmiData.isSkillCompatible(currentUser.skillLevel, match.skillLevel)
+    val linkedCourt = BadmiData.sampleCourts.find { it.id == match.courtId || it.name.equals(match.courtName, true) }
+    val members = BadmiData.getMatchMembers(match)
+    val fillRatio = (match.currentPlayers.toFloat() / match.maxPlayers.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
 
-    BadmiCard(onClick = onClick) {
+    val stripeColor = when {
+        match.status == "Đã hủy" -> BadmiDanger
+        match.isFull -> BadmiOrange
+        match.hasVerifiedCourtBooking -> BadmiPrimary
+        skillMatched -> BadmiBlue
+        else -> BadmiMint
+    }
+
+    BadmiCard(
+        onClick = onClick,
+        accentBorderColor = stripeColor
+    ) {
+        // Tier 1: Title + Single Clean Slot Status Pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
-            BadmiBadge(text = match.skillLevel)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (joined) {
-                    BadmiBadge(
-                        text = "Đã tham gia",
-                        containerColor = BadmiPrimaryLight,
-                        contentColor = BadmiTextAccent
-                    )
-                }
-                Surface(
-                    color = BadmiMintSoft,
-                    shape = RoundedCornerShape(6.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = match.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BadmiTextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${match.currentPlayers}/${match.maxPlayers} người",
+                        text = match.skillLevel,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = BadmiTextAccent,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = BadmiTextAccent
                     )
+                    Text("•", fontSize = 11.sp, color = BadmiTextMuted)
+                    Text(
+                        text = match.format,
+                        fontSize = 11.sp,
+                        color = BadmiTextSecondary
+                    )
+                    if (match.hasVerifiedCourtBooking) {
+                        Surface(
+                            color = BadmiMintSoft,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "✓ Đã đặt sân",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BadmiPrimary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                color = when {
+                    joined -> BadmiPrimary
+                    match.isFull -> BadmiOrangeLight
+                    else -> BadmiMintSoft
+                },
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Text(
+                    text = when {
+                        joined -> "Đã vào (${match.currentPlayers}/${match.maxPlayers})"
+                        match.isFull -> "Đã đủ ${match.maxPlayers}/${match.maxPlayers}"
+                        else -> "Còn ${match.availableSlots} chỗ"
+                    },
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        joined -> Color.White
+                        match.isFull -> BadmiOrange
+                        else -> BadmiPrimary
+                    },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = match.title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = BadmiTextPrimary
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Progress bar for visual fill status
+        LinearProgressIndicator(
+            progress = { fillRatio },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp)),
+            color = stripeColor,
+            trackColor = BadmiSurfaceVariant
         )
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Tier 2: Time & Court Info (Clean 2-row layout)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Schedule,
+                contentDescription = null,
+                tint = BadmiPrimary,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "${match.date}  •  ${match.time}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BadmiTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(modifier = Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Icon(
                 imageVector = Icons.Default.LocationOn,
                 contentDescription = null,
                 tint = BadmiTextMuted,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = match.courtName,
+                text = if (linkedCourt != null) {
+                    "${match.courtName} (${BadmiLocationHelper.formatDistanceKm(linkedCourt.distanceKm)})"
+                } else match.courtName,
                 fontSize = 12.sp,
-                color = BadmiTextSecondary
+                color = BadmiTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.AccessTime,
-                contentDescription = null,
-                tint = BadmiTextMuted,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "${match.date} • ${match.time}",
-                fontSize = 12.sp,
-                color = BadmiTextSecondary
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         HorizontalDivider(color = BadmiBorderLight)
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
+        // Tier 3: Overlapping Member Avatars + Fee + Action Pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "${formatCurrency(match.feePerPlayer)} / người",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = BadmiPrimary
-            )
-            Text(
-                text = "Xem chi tiết →",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = BadmiPrimary
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.height(30.dp)) {
+                    members.take(4).forEachIndexed { idx, m ->
+                        BadmiUserAvatar(
+                            name = m.name,
+                            avatarUri = m.avatarUri,
+                            size = 28.dp,
+                            isHost = m.isHost,
+                            modifier = Modifier.offset(x = (idx * 20).dp)
+                        )
+                    }
+                    if (!match.isFull) {
+                        val nextIdx = members.take(4).size
+                        Box(
+                            modifier = Modifier
+                                .offset(x = (nextIdx * 20).dp)
+                                .size(28.dp)
+                                .background(BadmiSurfaceVariant, CircleShape)
+                                .border(1.dp, BadmiBorder, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("+", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BadmiPrimary)
+                        }
+                    }
+                }
+                val avatarsSpan = (members.take(4).size + if (!match.isFull) 1 else 0)
+                Spacer(modifier = Modifier.width(((avatarsSpan * 20) + 14).dp))
+                Column {
+                    Text(
+                        text = formatCurrency(match.feePerPlayer),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BadmiPrimary
+                    )
+                    Text(
+                        text = "/ người",
+                        fontSize = 10.sp,
+                        color = BadmiTextMuted
+                    )
+                }
+            }
+
+            Surface(
+                color = BadmiPrimaryLight,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.border(1.dp, BadmiPrimary.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+            ) {
+                Text(
+                    text = if (joined) "Vào phòng →" else "Xem & Ghép",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = BadmiPrimary,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }

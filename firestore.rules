@@ -4,63 +4,91 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ===============================================================
-    // Assumed Data Model (BadmiSpot)
+    // Assumed Data Model (BadmiSpot - Two-Sided Court Booking & Matchmaking)
     // ===============================================================
     //
     // Collection: users
     // Document ID: {userId} (Firebase Auth UID)
-    // Fields:
-    //   - id: string (required, immutable, == userId)
-    //   - name: string (required, 1..100)
-    //   - phone: string (required, 0..30)
-    //   - email: string (required, 0..120)
-    //   - role: string (required, 'PLAYER' | 'MANAGER')
-    //   - skillLevel: string (required, 0..60)
-    //   - matchesPlayed: int (required, 0..100000)
-    //   - hoursPlayed: int (required, 0..100000)
-    //   - punctualityRate: int (required, 0..100)
-    //   - handedness: string (required, 0..50)
-    //   - playStyle: string (required, 0..100)
-    //   - address: string (required, 0..250)
-    //   - loyaltyPoints: int (required, 0..10000000)
-    //   - favoriteCourtIds: list (required, max 100 items)
-    //   - isEmailVerified: bool (required)
-    //   - authProvider: string (required, 'google' | 'email' | 'demo_phone')
+    // Read: any signed-in user (matchmaking teammate skill/punctuality profiles).
+    // Required fields:
+    //   - id: string (immutable, == userId)
+    //   - name: string (1..100)
+    //   - phone: string (0..30)
+    //   - email: string (0..120)
+    //   - role: string ('PLAYER' | 'MANAGER'; MANAGER only via admin@badmispot.vn
+    //           bootstrap email or an existing MANAGER)
+    //   - skillLevel: string (0..60)
+    //   - matchesPlayed: int (0..100000)
+    //   - hoursPlayed: int (0..100000)
+    //   - punctualityRate: int (0..100)
+    //   - handedness: string (0..50)
+    //   - playStyle: string (0..100)
+    //   - address: string (0..250)
+    //   - loyaltyPoints: int (0..10000000)
+    //   - favoriteCourtIds: list (max 100)
+    //   - isEmailVerified: bool
+    //   - authProvider: string ('google' | 'email' | 'demo_phone')
+    // Optional fields (validated when present):
+    //   - nickname: string (0..60)
+    //   - avatarUri: string (0..400)
+    //   - heightCm: int (100..250)
+    //   - strengths: string (0..400)
+    //   - weaknesses: string (0..400)
+    //   - racketModel: string (0..100)
+    //   - bio: string (0..500)
+    //   - managedCourtId: string (0..100; empty for PLAYER on create, immutable /
+    //                     must stay empty or unchanged on update unless
+    //                     isManager() || isDemoAdminEmail())
     //
-    // Collection: courts
-    // Document ID: {courtId}
-    // Fields: id, name, tag, address, district, distanceKm, rating, reviewCount,
-    //         pricePerHour, openingHours, totalCourts, surfaceType, amenities,
-    //         imageRes, latitude, longitude, hasCoach, phoneNumber
+    // Collection: courts (Partner courts)
+    // Document ID: {courtId} (== id)
+    // Required: id (1..100), name (1..150), address (0..300), district (0..80),
+    //           pricePerHour (int 0..10000000), openingHours (0..60),
+    //           totalCourts (int 1..200)
+    // Optional (validated when present):
+    //   tag (0..60), distanceKm (number 0..1000), rating (number 0..5),
+    //   reviewCount (int 0..1000000), peakPricePerHour (int 0..10000000),
+    //   weekendExtra (int 0..10000000), surfaceType (0..100), amenities (list<=30),
+    //   imageRes (0..200), latitude (-90..90), longitude (-180..180),
+    //   hasCoach (bool), phoneNumber (0..30), ownerId (0..128),
+    //   description (0..2000), services (list<=50 of service maps),
+    //   bankBin (0..20), bankName (0..80), bankAccount (0..50), bankOwner (0..120),
+    //   offPeakDiscountPercent (int 0..40)
     //
     // Collection: court_reviews
     // Document ID: {reviewId}
     // Fields: id, courtId, authorId, authorName, rating, comment, createdAt, createdAtMillis
     //
-    // Collection: booked_slots
-    // Document ID: {slotDocId}
-    // Fields: slotKey, courtId, courtNumber, dateKey, timeSlot, bookingId, userId
+    // Collection: booked_slots (slot locks)
+    // Document ID: {slotDocId} (sanitized slotKey)
+    // Required: slotKey, courtId, courtNumber, dateKey, timeSlot, bookingId, userId
+    // Optional: lockType ('BOOKING' | 'WALK_IN' | 'MAINTENANCE'; non-BOOKING
+    //           locks are manager-only), lockNote (string 0..300)
     //
     // Collection: bookings
     // Document ID: {bookingId}
-    // Fields: id, userId, bookingCode, courtId, courtName, courtNumber, address,
-    //         date, dateKey, timeSlot, durationHours, totalPrice, status, qrCode,
-    //         paymentMethod, paymentStatus, voucherCode, discountAmount, cancelReason,
-    //         extrasSummary, playerNote, checkedInAt, customerName, customerPhone,
-    //         createdAtMillis
-    //
-    // Collection: orders
-    // Document ID: {orderId}
-    // Fields: id, userId, orderCode, itemsSummary, totalItems, subtotal, shippingFee,
-    //         discountAmount, totalPrice, paymentMethod, shippingAddress, receiverName,
-    //         receiverPhone, status, createdAt, voucherCode, cancelReason, createdAtMillis
+    // Required: id, userId, bookingCode, courtId, courtName, courtNumber, address,
+    //           date, dateKey, timeSlot, durationHours, totalPrice, status, qrCode,
+    //           paymentMethod, paymentStatus, voucherCode, discountAmount,
+    //           cancelReason, extrasSummary, playerNote, checkedInAt, customerName,
+    //           customerPhone, createdAtMillis
+    // Optional: selectedSlotTimes (list<=24), paidAmount (int 0..100000000)
+    // paymentStatus: 'Chờ xác nhận chuyển khoản' | 'Chờ xác nhận CK' | 'Đã thanh toán' |
+    //                'Chờ thu tại sân' | 'Chờ duyệt cọc 30%' | 'Đã đặt cọc 30%' |
+    //                'Đã hoàn tiền 100%' | 'Đã hủy giữ chỗ' |
+    //                'Không hoàn tiền (hủy sát giờ)'
+    // Immutable: id, userId, bookingCode, courtId, totalPrice, createdAtMillis
+    // Mutable (owner/manager): status, paymentStatus, paidAmount, cancelReason,
+    //   checkedInAt, courtNumber, date, dateKey, timeSlot, selectedSlotTimes (reschedule)
     //
     // Collection: matches
     // Document ID: {matchId}
-    // Fields: id, title, courtName, address, date, time, format, skillLevel,
-    //         currentPlayers, maxPlayers, feePerPlayer, hostId, hostName, description,
-    //         status, participants, participantIds, ratedByUserIds, startEpochMillis,
-    //         createdAtMillis
+    // Required: id, title, courtName, address, date, time, format, skillLevel,
+    //           currentPlayers, maxPlayers, feePerPlayer, hostId, hostName,
+    //           description, status, participants, participantIds, ratedByUserIds,
+    //           startEpochMillis, createdAtMillis
+    // Optional: courtId (0..100), dateKey (0..30), memberProfiles (list<=50),
+    //           linkedBookingId (0..100)
     //
     // Collection: match_messages
     // Document ID: {msgId}
@@ -75,9 +103,14 @@ service cloud.firestore {
     // Fields: code, title, discountText, discountAmount, minSpend, expiryDate,
     //         scope, remainingUses
     //
+    // Collection: email_otps
+    // Document ID: {userId}
+    //
     // Collection: notifications
     // Document ID: {notifId}
     // Fields: id, userId, title, message, timeAgo, category, isRead, createdAtMillis
+    //
+    // (orders / Online Shop removed - denied by root default-deny)
     //
     // ===============================================================
 
@@ -100,7 +133,9 @@ service cloud.firestore {
     }
 
     function isDemoAdminEmail() {
-      return isSignedIn() && request.auth.token.email == 'admin@badmispot.vn';
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             request.auth.token.email == 'admin@badmispot.vn';
     }
 
     function hasRequiredFields(fields) {
@@ -135,6 +170,16 @@ service cloud.firestore {
       return val is list && val.size() <= maxSize;
     }
 
+    function isManagedCourtIdEmptyOrAbsent(data) {
+      return !('managedCourtId' in data) || data.managedCourtId == '';
+    }
+
+    function isManagedCourtIdUnchangedOrEmpty() {
+      return isManagedCourtIdEmptyOrAbsent(request.resource.data) ||
+             ('managedCourtId' in resource.data &&
+              request.resource.data.managedCourtId == resource.data.managedCourtId);
+    }
+
     // ===============================================================
     // Domain Validators
     // ===============================================================
@@ -144,10 +189,18 @@ service cloud.firestore {
         'id', 'name', 'phone', 'email', 'role', 'skillLevel',
         'matchesPlayed', 'hoursPlayed', 'punctualityRate', 'handedness',
         'playStyle', 'address', 'loyaltyPoints', 'favoriteCourtIds',
+        'isEmailVerified', 'authProvider',
+        'nickname', 'avatarUri', 'heightCm', 'strengths',
+        'weaknesses', 'racketModel', 'bio', 'managedCourtId'
+      ];
+      let required = [
+        'id', 'name', 'phone', 'email', 'role', 'skillLevel',
+        'matchesPlayed', 'hoursPlayed', 'punctualityRate', 'handedness',
+        'playStyle', 'address', 'loyaltyPoints', 'favoriteCourtIds',
         'isEmailVerified', 'authProvider'
       ];
       return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
+             hasRequiredFields(required) &&
              data.id == userId &&
              isValidString(data.name, 1, 100) &&
              isValidString(data.phone, 0, 30) &&
@@ -163,36 +216,65 @@ service cloud.firestore {
              isValidIntRange(data.loyaltyPoints, 0, 10000000) &&
              isValidListSize(data.favoriteCourtIds, 100) &&
              data.isEmailVerified is bool &&
-             data.authProvider in ['google', 'email', 'demo_phone'];
+             data.authProvider in ['google', 'email', 'demo_phone'] &&
+             // Optional player-profile & partner-scoping fields (validated when present)
+             (!('nickname' in data) || isValidString(data.nickname, 0, 60)) &&
+             (!('avatarUri' in data) || isValidString(data.avatarUri, 0, 400)) &&
+             (!('heightCm' in data) || isValidIntRange(data.heightCm, 100, 250)) &&
+             (!('strengths' in data) || isValidString(data.strengths, 0, 400)) &&
+             (!('weaknesses' in data) || isValidString(data.weaknesses, 0, 400)) &&
+             (!('racketModel' in data) || isValidString(data.racketModel, 0, 100)) &&
+             (!('bio' in data) || isValidString(data.bio, 0, 500)) &&
+             (!('managedCourtId' in data) || isValidString(data.managedCourtId, 0, 100));
     }
 
-    function isValidCourt(data) {
+    function isValidCourt(data, courtId) {
       let allowed = [
         'id', 'name', 'tag', 'address', 'district', 'distanceKm',
-        'rating', 'reviewCount', 'pricePerHour', 'openingHours',
-        'totalCourts', 'surfaceType', 'amenities', 'imageRes',
-        'latitude', 'longitude', 'hasCoach', 'phoneNumber'
+        'rating', 'reviewCount', 'pricePerHour', 'peakPricePerHour',
+        'weekendExtra', 'openingHours', 'totalCourts', 'surfaceType',
+        'amenities', 'imageRes', 'latitude', 'longitude', 'hasCoach',
+        'phoneNumber', 'ownerId', 'description', 'services',
+        'bankBin', 'bankName', 'bankAccount', 'bankOwner',
+        'offPeakDiscountPercent'
+      ];
+      let required = [
+        'id', 'name', 'address', 'district', 'pricePerHour',
+        'openingHours', 'totalCourts'
       ];
       return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
+             hasRequiredFields(required) &&
+             // Required core
+             data.id == courtId &&
              isValidString(data.id, 1, 100) &&
              isValidString(data.name, 1, 150) &&
-             isValidString(data.tag, 0, 60) &&
              isValidString(data.address, 0, 300) &&
              isValidString(data.district, 0, 80) &&
-             isValidNumberRange(data.distanceKm, 0, 1000) &&
-             isValidNumberRange(data.rating, 0, 5) &&
-             isValidIntRange(data.reviewCount, 0, 1000000) &&
              isValidIntRange(data.pricePerHour, 0, 10000000) &&
              isValidString(data.openingHours, 0, 60) &&
              isValidIntRange(data.totalCourts, 1, 200) &&
-             isValidString(data.surfaceType, 0, 100) &&
-             isValidListSize(data.amenities, 30) &&
-             isValidString(data.imageRes, 0, 200) &&
-             isValidNumberRange(data.latitude, -90, 90) &&
-             isValidNumberRange(data.longitude, -180, 180) &&
-             data.hasCoach is bool &&
-             isValidString(data.phoneNumber, 0, 30);
+             // Optional (validated when present)
+             (!('tag' in data) || isValidString(data.tag, 0, 60)) &&
+             (!('distanceKm' in data) || isValidNumberRange(data.distanceKm, 0, 1000)) &&
+             (!('rating' in data) || isValidNumberRange(data.rating, 0, 5)) &&
+             (!('reviewCount' in data) || isValidIntRange(data.reviewCount, 0, 1000000)) &&
+             (!('peakPricePerHour' in data) || isValidIntRange(data.peakPricePerHour, 0, 10000000)) &&
+             (!('weekendExtra' in data) || isValidIntRange(data.weekendExtra, 0, 10000000)) &&
+             (!('surfaceType' in data) || isValidString(data.surfaceType, 0, 100)) &&
+             (!('amenities' in data) || isValidListSize(data.amenities, 30)) &&
+             (!('imageRes' in data) || isValidString(data.imageRes, 0, 200)) &&
+             (!('latitude' in data) || isValidNumberRange(data.latitude, -90, 90)) &&
+             (!('longitude' in data) || isValidNumberRange(data.longitude, -180, 180)) &&
+             (!('hasCoach' in data) || data.hasCoach is bool) &&
+             (!('phoneNumber' in data) || isValidString(data.phoneNumber, 0, 30)) &&
+             (!('ownerId' in data) || isValidString(data.ownerId, 0, 128)) &&
+             (!('description' in data) || isValidString(data.description, 0, 2000)) &&
+             (!('services' in data) || isValidListSize(data.services, 50)) &&
+             (!('bankBin' in data) || isValidString(data.bankBin, 0, 20)) &&
+             (!('bankName' in data) || isValidString(data.bankName, 0, 80)) &&
+             (!('bankAccount' in data) || isValidString(data.bankAccount, 0, 50)) &&
+             (!('bankOwner' in data) || isValidString(data.bankOwner, 0, 120)) &&
+             (!('offPeakDiscountPercent' in data) || isValidIntRange(data.offPeakDiscountPercent, 0, 40));
     }
 
     function isValidCourtReview(data) {
@@ -215,21 +297,35 @@ service cloud.firestore {
     function isValidBookedSlot(data) {
       let allowed = [
         'slotKey', 'courtId', 'courtNumber', 'dateKey',
+        'timeSlot', 'bookingId', 'userId', 'lockType', 'lockNote'
+      ];
+      let required = [
+        'slotKey', 'courtId', 'courtNumber', 'dateKey',
         'timeSlot', 'bookingId', 'userId'
       ];
       return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
+             hasRequiredFields(required) &&
              isValidString(data.slotKey, 1, 200) &&
              isValidString(data.courtId, 1, 100) &&
              isValidString(data.courtNumber, 1, 50) &&
              isValidString(data.dateKey, 1, 30) &&
              isValidString(data.timeSlot, 1, 30) &&
              isValidString(data.bookingId, 1, 100) &&
-             isValidString(data.userId, 1, 128);
+             isValidString(data.userId, 1, 128) &&
+             (!('lockType' in data) || data.lockType in ['BOOKING', 'WALK_IN', 'MAINTENANCE']) &&
+             (!('lockNote' in data) || isValidString(data.lockNote, 0, 300));
     }
 
     function isValidBooking(data) {
       let allowed = [
+        'id', 'userId', 'bookingCode', 'courtId', 'courtName', 'courtNumber',
+        'address', 'date', 'dateKey', 'timeSlot', 'selectedSlotTimes',
+        'durationHours', 'totalPrice', 'paidAmount', 'status', 'qrCode',
+        'paymentMethod', 'paymentStatus', 'voucherCode', 'discountAmount',
+        'cancelReason', 'extrasSummary', 'playerNote', 'checkedInAt',
+        'customerName', 'customerPhone', 'createdAtMillis'
+      ];
+      let required = [
         'id', 'userId', 'bookingCode', 'courtId', 'courtName', 'courtNumber',
         'address', 'date', 'dateKey', 'timeSlot', 'durationHours', 'totalPrice',
         'status', 'qrCode', 'paymentMethod', 'paymentStatus', 'voucherCode',
@@ -237,7 +333,7 @@ service cloud.firestore {
         'checkedInAt', 'customerName', 'customerPhone', 'createdAtMillis'
       ];
       return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
+             hasRequiredFields(required) &&
              isValidString(data.id, 1, 100) &&
              isValidString(data.userId, 1, 128) &&
              isValidString(data.bookingCode, 1, 50) &&
@@ -248,8 +344,10 @@ service cloud.firestore {
              isValidString(data.date, 0, 50) &&
              isValidString(data.dateKey, 0, 30) &&
              isValidString(data.timeSlot, 0, 100) &&
+             (!('selectedSlotTimes' in data) || isValidListSize(data.selectedSlotTimes, 24)) &&
              isValidIntRange(data.durationHours, 1, 24) &&
              isValidIntRange(data.totalPrice, 0, 100000000) &&
+             (!('paidAmount' in data) || isValidIntRange(data.paidAmount, 0, 100000000)) &&
              data.status in ['Sắp tới', 'Đã hoàn thành', 'Đã hủy'] &&
              isValidString(data.qrCode, 0, 200) &&
              isValidString(data.paymentMethod, 0, 100) &&
@@ -258,8 +356,11 @@ service cloud.firestore {
                'Chờ xác nhận CK',
                'Đã thanh toán',
                'Chờ thu tại sân',
+               'Chờ duyệt cọc 30%',
+               'Đã đặt cọc 30%',
                'Đã hoàn tiền 100%',
-               'Đã hủy giữ chỗ'
+               'Đã hủy giữ chỗ',
+               'Không hoàn tiền (hủy sát giờ)'
              ] &&
              isValidOptionalNullableString(data.voucherCode, 50) &&
              isValidIntRange(data.discountAmount, 0, 100000000) &&
@@ -272,49 +373,29 @@ service cloud.firestore {
              data.createdAtMillis is int && data.createdAtMillis >= 0;
     }
 
-    function isValidOrder(data) {
-      let allowed = [
-        'id', 'userId', 'orderCode', 'itemsSummary', 'totalItems',
-        'subtotal', 'shippingFee', 'discountAmount', 'totalPrice',
-        'paymentMethod', 'shippingAddress', 'receiverName', 'receiverPhone',
-        'status', 'createdAt', 'voucherCode', 'cancelReason', 'createdAtMillis'
-      ];
-      return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
-             isValidString(data.id, 1, 100) &&
-             isValidString(data.userId, 1, 128) &&
-             isValidString(data.orderCode, 1, 50) &&
-             isValidString(data.itemsSummary, 0, 1000) &&
-             isValidIntRange(data.totalItems, 1, 1000) &&
-             isValidIntRange(data.subtotal, 0, 1000000000) &&
-             isValidIntRange(data.shippingFee, 0, 10000000) &&
-             isValidIntRange(data.discountAmount, 0, 1000000000) &&
-             isValidIntRange(data.totalPrice, 0, 1000000000) &&
-             isValidString(data.paymentMethod, 0, 100) &&
-             isValidString(data.shippingAddress, 0, 300) &&
-             isValidString(data.receiverName, 0, 100) &&
-             isValidString(data.receiverPhone, 0, 30) &&
-             data.status in ['Đang chuẩn bị hàng', 'Đang giao hàng', 'Đã giao hàng', 'Đã hủy'] &&
-             isValidString(data.createdAt, 0, 60) &&
-             isValidOptionalNullableString(data.voucherCode, 50) &&
-             isValidString(data.cancelReason, 0, 500) &&
-             data.createdAtMillis is int && data.createdAtMillis >= 0;
-    }
-
     function isValidMatch(data) {
       let allowed = [
+        'id', 'title', 'courtId', 'courtName', 'address', 'date', 'dateKey',
+        'time', 'format', 'skillLevel', 'currentPlayers', 'maxPlayers',
+        'feePerPlayer', 'hostId', 'hostName', 'description', 'status',
+        'participants', 'participantIds', 'memberProfiles', 'ratedByUserIds',
+        'linkedBookingId', 'startEpochMillis', 'createdAtMillis'
+      ];
+      let required = [
         'id', 'title', 'courtName', 'address', 'date', 'time', 'format',
         'skillLevel', 'currentPlayers', 'maxPlayers', 'feePerPlayer',
         'hostId', 'hostName', 'description', 'status', 'participants',
         'participantIds', 'ratedByUserIds', 'startEpochMillis', 'createdAtMillis'
       ];
       return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
+             hasRequiredFields(required) &&
              isValidString(data.id, 1, 100) &&
              isValidString(data.title, 1, 150) &&
+             (!('courtId' in data) || isValidString(data.courtId, 0, 100)) &&
              isValidString(data.courtName, 0, 150) &&
              isValidString(data.address, 0, 300) &&
              isValidString(data.date, 0, 50) &&
+             (!('dateKey' in data) || isValidString(data.dateKey, 0, 30)) &&
              isValidString(data.time, 0, 50) &&
              isValidString(data.format, 0, 50) &&
              isValidString(data.skillLevel, 0, 60) &&
@@ -327,7 +408,9 @@ service cloud.firestore {
              data.status in ['Đang tìm người', 'Sắp diễn ra', 'Đã hoàn tất', 'Đã hủy'] &&
              isValidListSize(data.participants, 50) &&
              isValidListSize(data.participantIds, 50) &&
+             (!('memberProfiles' in data) || isValidListSize(data.memberProfiles, 50)) &&
              isValidListSize(data.ratedByUserIds, 50) &&
+             (!('linkedBookingId' in data) || isValidString(data.linkedBookingId, 0, 100)) &&
              data.startEpochMillis is int && data.startEpochMillis >= 0 &&
              data.createdAtMillis is int && data.createdAtMillis >= 0;
     }
@@ -398,33 +481,38 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Default deny at root
+    // Default deny at root (also covers the removed `orders` collection)
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Users: Owner can read/create/update own profile; Managers can read all.
-    // Self-escalation of role to 'MANAGER' is blocked unless email is admin@badmispot.vn.
+    // Users: Any signed-in user can read profiles (matchmaking teammate
+    // skill/punctuality). Owner can create/update own profile; role self-escalation
+    // to 'MANAGER' is blocked unless email is admin@badmispot.vn, and non-managers
+    // cannot assign or modify managedCourtId. Managers can update/delete any profile.
     match /users/{userId} {
-      allow read: if isOwner(userId) || isManager();
+      allow read: if isSignedIn();
       allow create: if isOwner(userId) &&
                        isValidUser(request.resource.data, userId) &&
-                       (request.resource.data.role == 'PLAYER' ||
+                       ((request.resource.data.role == 'PLAYER' &&
+                         isManagedCourtIdEmptyOrAbsent(request.resource.data)) ||
                         (request.resource.data.role == 'MANAGER' && isDemoAdminEmail()));
-      allow update: if isOwner(userId) &&
-                       isValidUser(request.resource.data, userId) &&
+      allow update: if isValidUser(request.resource.data, userId) &&
                        areImmutableFieldsUnchanged(['id']) &&
-                       (request.resource.data.role == resource.data.role ||
-                        (request.resource.data.role == 'MANAGER' && isDemoAdminEmail()));
+                       ((isOwner(userId) &&
+                         ((request.resource.data.role == resource.data.role &&
+                           (isManagedCourtIdUnchangedOrEmpty() || isDemoAdminEmail())) ||
+                          (request.resource.data.role == 'MANAGER' && isDemoAdminEmail()))) ||
+                        isManager());
       allow delete: if isManager();
     }
 
-    // Courts: Publicly readable for browsing/seeding; signed-in users can update
-    // rating/reviewCount when reviewing; Managers can create/update/delete courts.
+    // Courts (partner courts): Publicly readable; signed-in users can update only
+    // rating/reviewCount when reviewing; Managers can create/update/delete.
     match /courts/{courtId} {
       allow read: if true;
-      allow create: if isManager() && isValidCourt(request.resource.data);
-      allow update: if isValidCourt(request.resource.data) &&
+      allow create: if isManager() && isValidCourt(request.resource.data, courtId);
+      allow update: if isValidCourt(request.resource.data, courtId) &&
                        areImmutableFieldsUnchanged(['id']) &&
                        (isManager() ||
                         (isSignedIn() &&
@@ -442,19 +530,23 @@ service cloud.firestore {
       allow delete: if isSignedIn() && (resource.data.authorId == request.auth.uid || isManager());
     }
 
-    // Booked Slots: Publicly readable to show occupied slots; signed-in users can
-    // create slot locks for themselves; owner or manager can delete when canceling.
+    // Booked Slots: Publicly readable to show occupied slots. Signed-in users can
+    // create BOOKING locks for themselves; managers can create any lock (including
+    // WALK_IN / MAINTENANCE) and update locks. Owner or manager can delete.
     match /booked_slots/{slotDocId} {
       allow read: if true;
       allow create: if isSignedIn() &&
                        isValidBookedSlot(request.resource.data) &&
-                       request.resource.data.userId == request.auth.uid;
-      allow update: if false;
+                       (isManager() ||
+                        (request.resource.data.userId == request.auth.uid &&
+                         (!('lockType' in request.resource.data) ||
+                          request.resource.data.lockType == 'BOOKING')));
+      allow update: if isManager() && isValidBookedSlot(request.resource.data);
       allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
     }
 
     // Bookings: Owner or Manager can read; owner can create; owner or manager can
-    // update status, paymentStatus, cancelReason, and checkedInAt.
+    // update status/payment/cancel/check-in and reschedule fields only.
     match /bookings/{bookingId} {
       allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
       allow create: if isSignedIn() &&
@@ -468,29 +560,15 @@ service cloud.firestore {
                          'totalPrice', 'createdAtMillis'
                        ]) &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-                         'status', 'paymentStatus', 'cancelReason', 'checkedInAt'
+                         'status', 'paymentStatus', 'paidAmount', 'cancelReason',
+                         'checkedInAt', 'courtNumber', 'date', 'dateKey',
+                         'timeSlot', 'selectedSlotTimes'
                        ]);
       allow delete: if isManager();
     }
 
-    // Orders: Owner or Manager can read/update; owner can create.
-    match /orders/{orderId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || isManager());
-      allow create: if isSignedIn() &&
-                       isValidOrder(request.resource.data) &&
-                       request.resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn() &&
-                       isValidOrder(request.resource.data) &&
-                       (resource.data.userId == request.auth.uid || isManager()) &&
-                       areImmutableFieldsUnchanged([
-                         'id', 'userId', 'orderCode', 'subtotal',
-                         'shippingFee', 'discountAmount', 'totalPrice', 'createdAtMillis'
-                       ]);
-      allow delete: if isManager();
-    }
-
-    // Matches: Signed-in users can read/create; host, manager, or participants
-    // updating join/leave/rate/status fields can update.
+    // Matches: Signed-in users can read/create; host or manager can update any
+    // valid field; other signed-in users may only update join/leave/rate fields.
     match /matches/{matchId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() &&
@@ -503,7 +581,7 @@ service cloud.firestore {
                         isManager() ||
                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                           'currentPlayers', 'status', 'participants',
-                          'participantIds', 'ratedByUserIds'
+                          'participantIds', 'memberProfiles', 'ratedByUserIds'
                         ]));
       allow delete: if isSignedIn() && (resource.data.hostId == request.auth.uid || isManager());
     }

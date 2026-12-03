@@ -6,15 +6,16 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.example.badmintonbookingapp.model.AppSettings
 import com.example.badmintonbookingapp.model.BookingItem
-import com.example.badmintonbookingapp.model.CartItem
 import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtReview
+import com.example.badmintonbookingapp.model.CourtServiceItem
 import com.example.badmintonbookingapp.model.MatchItem
+import com.example.badmintonbookingapp.model.MatchMemberInfo
 import com.example.badmintonbookingapp.model.MatchMessage
 import com.example.badmintonbookingapp.model.MatchRating
 import com.example.badmintonbookingapp.model.NotificationItem
-import com.example.badmintonbookingapp.model.OrderItem
-import com.example.badmintonbookingapp.model.ProductItem
+import com.example.badmintonbookingapp.model.SlotLockInfo
+import com.example.badmintonbookingapp.model.SlotLockType
 import com.example.badmintonbookingapp.model.UserProfile
 import com.example.badmintonbookingapp.model.VoucherItem
 import java.text.SimpleDateFormat
@@ -31,19 +32,19 @@ class BadmiDatabaseHelper(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "badmispot_local.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 6
         private const val LIST_DELIM = "|||"
+        private const val ITEM_DELIM = "###"
+        private const val FIELD_DELIM = "^^^"
 
         private const val TABLE_USERS = "users"
         private const val TABLE_COURTS = "courts"
         private const val TABLE_COURT_REVIEWS = "court_reviews"
         private const val TABLE_BOOKED_SLOTS = "booked_slots"
         private const val TABLE_BOOKINGS = "bookings"
-        private const val TABLE_ORDERS = "orders"
         private const val TABLE_MATCHES = "matches"
         private const val TABLE_MATCH_MESSAGES = "match_messages"
         private const val TABLE_MATCH_RATINGS = "match_ratings"
-        private const val TABLE_CART = "cart_items"
         private const val TABLE_VOUCHERS = "vouchers"
         private const val TABLE_NOTIFICATIONS = "notifications"
         private const val TABLE_SETTINGS = "app_settings"
@@ -55,21 +56,30 @@ class BadmiDatabaseHelper(context: Context) :
             CREATE TABLE $TABLE_USERS (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
+                nickname TEXT NOT NULL,
+                avatar_uri TEXT NOT NULL,
+                height_cm INTEGER NOT NULL,
                 phone TEXT NOT NULL,
                 email TEXT NOT NULL,
                 password TEXT NOT NULL,
                 role TEXT NOT NULL,
+                managed_court_id TEXT NOT NULL,
                 skill_level TEXT NOT NULL,
                 matches_played INTEGER NOT NULL,
                 hours_played INTEGER NOT NULL,
                 punctuality_rate INTEGER NOT NULL,
                 handedness TEXT NOT NULL,
                 play_style TEXT NOT NULL,
+                strengths TEXT NOT NULL,
+                weaknesses TEXT NOT NULL,
+                racket_model TEXT NOT NULL,
+                bio TEXT NOT NULL,
                 address TEXT NOT NULL,
                 loyalty_points INTEGER NOT NULL,
                 favorite_court_ids TEXT NOT NULL,
                 is_email_verified INTEGER NOT NULL,
-                auth_provider TEXT NOT NULL
+                auth_provider TEXT NOT NULL,
+                radar_encoded TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -86,6 +96,8 @@ class BadmiDatabaseHelper(context: Context) :
                 rating REAL NOT NULL,
                 review_count INTEGER NOT NULL,
                 price_per_hour INTEGER NOT NULL,
+                peak_price_per_hour INTEGER NOT NULL,
+                weekend_extra INTEGER NOT NULL,
                 opening_hours TEXT NOT NULL,
                 total_courts INTEGER NOT NULL,
                 surface_type TEXT NOT NULL,
@@ -95,7 +107,15 @@ class BadmiDatabaseHelper(context: Context) :
                 latitude REAL NOT NULL,
                 longitude REAL NOT NULL,
                 has_coach INTEGER NOT NULL,
-                phone_number TEXT NOT NULL
+                phone_number TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                description TEXT NOT NULL,
+                services_encoded TEXT NOT NULL,
+                bank_bin TEXT NOT NULL,
+                bank_name TEXT NOT NULL,
+                bank_account TEXT NOT NULL,
+                bank_owner TEXT NOT NULL,
+                off_peak_discount INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -105,6 +125,7 @@ class BadmiDatabaseHelper(context: Context) :
             CREATE TABLE $TABLE_COURT_REVIEWS (
                 id TEXT PRIMARY KEY,
                 court_id TEXT NOT NULL,
+                author_id TEXT NOT NULL,
                 author_name TEXT NOT NULL,
                 rating REAL NOT NULL,
                 comment TEXT NOT NULL,
@@ -121,7 +142,9 @@ class BadmiDatabaseHelper(context: Context) :
                 court_number TEXT NOT NULL,
                 date_key TEXT NOT NULL,
                 time_slot TEXT NOT NULL,
-                booking_id TEXT NOT NULL
+                booking_id TEXT NOT NULL,
+                lock_type TEXT NOT NULL,
+                lock_note TEXT NOT NULL
             )
             """.trimIndent()
         )
@@ -140,8 +163,10 @@ class BadmiDatabaseHelper(context: Context) :
                 date TEXT NOT NULL,
                 date_key TEXT NOT NULL,
                 time_slot TEXT NOT NULL,
+                selected_slots TEXT NOT NULL,
                 duration_hours INTEGER NOT NULL,
                 total_price INTEGER NOT NULL,
+                paid_amount INTEGER NOT NULL,
                 status TEXT NOT NULL,
                 qr_code TEXT NOT NULL,
                 payment_method TEXT NOT NULL,
@@ -160,49 +185,32 @@ class BadmiDatabaseHelper(context: Context) :
 
         db.execSQL(
             """
-            CREATE TABLE $TABLE_ORDERS (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                sort_order INTEGER NOT NULL,
-                order_code TEXT NOT NULL,
-                items_summary TEXT NOT NULL,
-                total_items INTEGER NOT NULL,
-                subtotal INTEGER NOT NULL,
-                shipping_fee INTEGER NOT NULL,
-                discount_amount INTEGER NOT NULL,
-                total_price INTEGER NOT NULL,
-                payment_method TEXT NOT NULL,
-                shipping_address TEXT NOT NULL,
-                receiver_name TEXT NOT NULL,
-                receiver_phone TEXT NOT NULL,
-                status TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                voucher_code TEXT,
-                cancel_reason TEXT NOT NULL
-            )
-            """.trimIndent()
-        )
-
-        db.execSQL(
-            """
             CREATE TABLE $TABLE_MATCHES (
                 id TEXT PRIMARY KEY,
                 sort_order INTEGER NOT NULL,
                 title TEXT NOT NULL,
+                court_id TEXT NOT NULL,
                 court_name TEXT NOT NULL,
                 address TEXT NOT NULL,
                 date TEXT NOT NULL,
+                date_key TEXT NOT NULL,
                 time TEXT NOT NULL,
                 format TEXT NOT NULL,
                 skill_level TEXT NOT NULL,
                 current_players INTEGER NOT NULL,
                 max_players INTEGER NOT NULL,
                 fee_per_player INTEGER NOT NULL,
+                host_id TEXT NOT NULL,
                 host_name TEXT NOT NULL,
                 description TEXT NOT NULL,
                 status TEXT NOT NULL,
                 is_user_joined INTEGER NOT NULL,
-                participants TEXT NOT NULL
+                participants TEXT NOT NULL,
+                participant_ids TEXT NOT NULL,
+                member_profiles_encoded TEXT NOT NULL,
+                rated_by_ids TEXT NOT NULL,
+                linked_booking_id TEXT NOT NULL,
+                start_epoch_millis INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -213,6 +221,7 @@ class BadmiDatabaseHelper(context: Context) :
                 id TEXT PRIMARY KEY,
                 sort_order INTEGER NOT NULL,
                 match_id TEXT NOT NULL,
+                sender_id TEXT NOT NULL,
                 sender_name TEXT NOT NULL,
                 message TEXT NOT NULL,
                 time_text TEXT NOT NULL,
@@ -226,20 +235,10 @@ class BadmiDatabaseHelper(context: Context) :
             CREATE TABLE $TABLE_MATCH_RATINGS (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 match_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
                 rating REAL NOT NULL,
                 comment TEXT NOT NULL,
                 tags TEXT NOT NULL
-            )
-            """.trimIndent()
-        )
-
-        db.execSQL(
-            """
-            CREATE TABLE $TABLE_CART (
-                product_id TEXT NOT NULL,
-                selected_weight TEXT NOT NULL,
-                quantity INTEGER NOT NULL,
-                PRIMARY KEY (product_id, selected_weight)
             )
             """.trimIndent()
         )
@@ -264,6 +263,7 @@ class BadmiDatabaseHelper(context: Context) :
             """
             CREATE TABLE $TABLE_NOTIFICATIONS (
                 id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
                 sort_order INTEGER NOT NULL,
                 title TEXT NOT NULL,
                 message TEXT NOT NULL,
@@ -288,9 +288,10 @@ class BadmiDatabaseHelper(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         val tables = listOf(
-            "user_profile", TABLE_USERS, TABLE_COURTS, TABLE_COURT_REVIEWS, TABLE_BOOKED_SLOTS,
-            TABLE_BOOKINGS, TABLE_ORDERS, TABLE_MATCHES, TABLE_MATCH_MESSAGES,
-            TABLE_MATCH_RATINGS, TABLE_CART, TABLE_VOUCHERS, TABLE_NOTIFICATIONS, TABLE_SETTINGS
+            "user_profile", "orders", "cart_items",
+            TABLE_USERS, TABLE_COURTS, TABLE_COURT_REVIEWS, TABLE_BOOKED_SLOTS,
+            TABLE_BOOKINGS, TABLE_MATCHES, TABLE_MATCH_MESSAGES,
+            TABLE_MATCH_RATINGS, TABLE_VOUCHERS, TABLE_NOTIFICATIONS, TABLE_SETTINGS
         )
         tables.forEach { db.execSQL("DROP TABLE IF EXISTS $it") }
         onCreate(db)
@@ -302,8 +303,8 @@ class BadmiDatabaseHelper(context: Context) :
         try {
             listOf(
                 TABLE_USERS, TABLE_COURTS, TABLE_COURT_REVIEWS, TABLE_BOOKED_SLOTS,
-                TABLE_BOOKINGS, TABLE_ORDERS, TABLE_MATCHES, TABLE_MATCH_MESSAGES,
-                TABLE_MATCH_RATINGS, TABLE_CART, TABLE_VOUCHERS, TABLE_NOTIFICATIONS, TABLE_SETTINGS
+                TABLE_BOOKINGS, TABLE_MATCHES, TABLE_MATCH_MESSAGES,
+                TABLE_MATCH_RATINGS, TABLE_VOUCHERS, TABLE_NOTIFICATIONS, TABLE_SETTINGS
             ).forEach { db.delete(it, null, null) }
             seedAll(db)
             db.setTransactionSuccessful()
@@ -319,7 +320,9 @@ class BadmiDatabaseHelper(context: Context) :
 
     private fun seedAll(db: SQLiteDatabase) {
         insertOrReplaceUser(db, BadmiSeedData.initialUser, "123456")
-        insertOrReplaceUser(db, BadmiSeedData.managerUser, "123456")
+        BadmiSeedData.partnerOwnerAccounts.forEach { (profile, pwd) ->
+            insertOrReplaceUser(db, profile, pwd)
+        }
 
         BadmiSeedData.initialCourts.forEach { insertOrReplaceCourt(db, it) }
         BadmiSeedData.initialReviews.forEach { insertOrReplaceReview(db, it) }
@@ -327,13 +330,16 @@ class BadmiDatabaseHelper(context: Context) :
         val todayKey = todayDateKey()
         BadmiSeedData.initialBookedSlots.forEach { (courtId, courtNum, timeSlot) ->
             val key = slotKey(courtId, courtNum, todayKey, timeSlot)
+            val isBk1 = courtId == "court_1" && courtNum == "Sân 02"
             val cv = ContentValues().apply {
                 put("slot_key", key)
                 put("court_id", courtId)
                 put("court_number", courtNum)
                 put("date_key", todayKey)
                 put("time_slot", timeSlot)
-                put("booking_id", if (courtId == "court_1" && courtNum == "Sân 02") "bk_1" else "seed_bk")
+                put("booking_id", if (isBk1) "bk_1" else "walkin_seed")
+                put("lock_type", if (isBk1) SlotLockType.BOOKING.code else SlotLockType.WALK_IN.code)
+                put("lock_note", if (isBk1) "Đặt qua App" else "Khách quen đặt tại quầy")
             }
             db.insertWithOnConflict(TABLE_BOOKED_SLOTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         }
@@ -343,19 +349,15 @@ class BadmiDatabaseHelper(context: Context) :
             insertOrReplaceBooking(db, bWithKey, (BadmiSeedData.initialBookings.size - idx).toLong())
         }
 
-        BadmiSeedData.initialOrders.forEachIndexed { idx, o ->
-            insertOrReplaceOrder(db, o, (BadmiSeedData.initialOrders.size - idx).toLong())
-        }
-
         BadmiSeedData.initialMatches.forEachIndexed { idx, m ->
-            insertOrReplaceMatch(db, m, (BadmiSeedData.initialMatches.size - idx).toLong())
+            val withKey = if (m.date.contains("Hôm nay", true) && m.dateKey.isBlank()) m.copy(dateKey = todayKey) else m
+            insertOrReplaceMatch(db, withKey, (BadmiSeedData.initialMatches.size - idx).toLong())
         }
 
         BadmiSeedData.initialMatchMessages.forEachIndexed { idx, msg ->
             insertOrReplaceMatchMessage(db, msg, (idx + 1).toLong())
         }
 
-        BadmiSeedData.initialCart.forEach { insertOrReplaceCartItem(db, it) }
         BadmiSeedData.initialVouchers.forEach { insertOrReplaceVoucher(db, it) }
         BadmiSeedData.initialNotifications.forEachIndexed { idx, n ->
             insertOrReplaceNotification(db, n, (BadmiSeedData.initialNotifications.size - idx).toLong())
@@ -367,26 +369,123 @@ class BadmiDatabaseHelper(context: Context) :
     fun slotKey(courtId: String, courtNumber: String, dateKey: String, timeSlot: String): String =
         "$courtId|$courtNumber|$dateKey|$timeSlot"
 
+    private fun cleanToken(s: String): String =
+        s.replace(ITEM_DELIM, " ").replace(FIELD_DELIM, " ").replace(LIST_DELIM, " ")
+
+    private fun serializeServices(services: List<CourtServiceItem>): String =
+        services.joinToString(ITEM_DELIM) { s ->
+            listOf(
+                cleanToken(s.id),
+                cleanToken(s.name),
+                cleanToken(s.category),
+                s.price.toString(),
+                cleanToken(s.unit),
+                cleanToken(s.subtitle),
+                cleanToken(s.imageRes),
+                if (s.isAvailable) "1" else "0",
+            ).joinToString(FIELD_DELIM)
+        }
+
+    private fun deserializeServices(raw: String): List<CourtServiceItem> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(ITEM_DELIM).mapNotNull { row ->
+            val p = row.split(FIELD_DELIM)
+            if (p.size < 8) null
+            else CourtServiceItem(
+                id = p[0],
+                name = p[1],
+                category = p[2],
+                price = p[3].toIntOrNull() ?: 0,
+                unit = p[4],
+                subtitle = p[5],
+                imageRes = p[6],
+                isAvailable = p[7] == "1",
+            )
+        }
+    }
+
+    private fun serializeMemberProfiles(members: List<MatchMemberInfo>): String =
+        members.joinToString(ITEM_DELIM) { m ->
+            listOf(
+                cleanToken(m.userId),
+                cleanToken(m.name),
+                cleanToken(m.skillLevel),
+                cleanToken(m.handedness),
+                cleanToken(m.playStyle),
+                m.matchesPlayed.toString(),
+                m.punctualityRate.toString(),
+                cleanToken(m.phone),
+                if (m.isHost) "1" else "0",
+                cleanToken(m.nickname),
+                cleanToken(m.avatarUri),
+                m.heightCm.toString(),
+                cleanToken(m.strengths),
+                cleanToken(m.weaknesses),
+                cleanToken(m.racketModel),
+                cleanToken(m.bio),
+            ).joinToString(FIELD_DELIM)
+        }
+
+    private fun deserializeMemberProfiles(raw: String): List<MatchMemberInfo> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(ITEM_DELIM).mapNotNull { row ->
+            val p = row.split(FIELD_DELIM)
+            if (p.size < 9) null
+            else MatchMemberInfo(
+                userId = p[0],
+                name = p[1],
+                skillLevel = p[2],
+                handedness = p[3],
+                playStyle = p[4],
+                matchesPlayed = p[5].toIntOrNull() ?: 0,
+                punctualityRate = p[6].toIntOrNull() ?: 95,
+                phone = p[7],
+                isHost = p[8] == "1",
+                nickname = p.getOrNull(9).orEmpty(),
+                avatarUri = p.getOrNull(10).orEmpty(),
+                heightCm = p.getOrNull(11)?.toIntOrNull() ?: 172,
+                strengths = p.getOrNull(12).orEmpty(),
+                weaknesses = p.getOrNull(13).orEmpty(),
+                racketModel = p.getOrNull(14).orEmpty(),
+                bio = p.getOrNull(15).orEmpty(),
+            )
+        }
+    }
+
     // --- Users & Auth ---
     private fun insertOrReplaceUser(db: SQLiteDatabase, user: UserProfile, password: String) {
         val cv = ContentValues().apply {
             put("id", user.id)
             put("name", user.name)
+            put("nickname", user.nickname)
+            put("avatar_uri", user.avatarUri)
+            put("height_cm", user.heightCm)
             put("phone", user.phone)
             put("email", user.email)
             put("password", password)
             put("role", user.role)
+            put("managed_court_id", user.managedCourtId)
             put("skill_level", user.skillLevel)
             put("matches_played", user.matchesPlayed)
             put("hours_played", user.hoursPlayed)
             put("punctuality_rate", user.punctualityRate)
             put("handedness", user.handedness)
             put("play_style", user.playStyle)
+            put("strengths", user.strengths)
+            put("weaknesses", user.weaknesses)
+            put("racket_model", user.racketModel)
+            put("bio", user.bio)
             put("address", user.address)
             put("loyalty_points", user.loyaltyPoints)
             put("favorite_court_ids", user.favoriteCourtIds.joinToString(LIST_DELIM))
             put("is_email_verified", if (user.isEmailVerified) 1 else 0)
             put("auth_provider", user.authProvider)
+            val radarPacked = listOf(
+                user.skillSmash, user.skillDefense, user.skillNet, user.skillFootwork, user.skillStamina,
+                cleanToken(user.stringType), user.stringTensionKg, cleanToken(user.lastStrungDate),
+                user.buddyUserIds.joinToString(LIST_DELIM)
+            ).joinToString(FIELD_DELIM)
+            put("radar_encoded", radarPacked)
         }
         db.insertWithOnConflict(TABLE_USERS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -396,23 +495,42 @@ class BadmiDatabaseHelper(context: Context) :
         readableDatabase.rawQuery("SELECT * FROM $TABLE_USERS", null).use { c ->
             while (c.moveToNext()) {
                 val favRaw = c.getString(c.getColumnIndexOrThrow("favorite_court_ids"))
+                val radarRaw = runCatching { c.getString(c.getColumnIndexOrThrow("radar_encoded")) }.getOrDefault("")
+                val rParts = if (radarRaw.isBlank()) emptyList() else radarRaw.split(FIELD_DELIM)
                 val profile = UserProfile(
                     id = c.getString(c.getColumnIndexOrThrow("id")),
                     name = c.getString(c.getColumnIndexOrThrow("name")),
+                    nickname = c.getString(c.getColumnIndexOrThrow("nickname")),
+                    avatarUri = c.getString(c.getColumnIndexOrThrow("avatar_uri")),
+                    heightCm = c.getInt(c.getColumnIndexOrThrow("height_cm")),
                     phone = c.getString(c.getColumnIndexOrThrow("phone")),
                     email = c.getString(c.getColumnIndexOrThrow("email")),
                     role = c.getString(c.getColumnIndexOrThrow("role")),
+                    managedCourtId = c.getString(c.getColumnIndexOrThrow("managed_court_id")),
                     skillLevel = c.getString(c.getColumnIndexOrThrow("skill_level")),
                     matchesPlayed = c.getInt(c.getColumnIndexOrThrow("matches_played")),
                     hoursPlayed = c.getInt(c.getColumnIndexOrThrow("hours_played")),
                     punctualityRate = c.getInt(c.getColumnIndexOrThrow("punctuality_rate")),
                     handedness = c.getString(c.getColumnIndexOrThrow("handedness")),
                     playStyle = c.getString(c.getColumnIndexOrThrow("play_style")),
+                    strengths = c.getString(c.getColumnIndexOrThrow("strengths")),
+                    weaknesses = c.getString(c.getColumnIndexOrThrow("weaknesses")),
+                    racketModel = c.getString(c.getColumnIndexOrThrow("racket_model")),
+                    bio = c.getString(c.getColumnIndexOrThrow("bio")),
                     address = c.getString(c.getColumnIndexOrThrow("address")),
                     loyaltyPoints = c.getInt(c.getColumnIndexOrThrow("loyalty_points")),
                     favoriteCourtIds = if (favRaw.isBlank()) emptyList() else favRaw.split(LIST_DELIM),
                     isEmailVerified = c.getInt(c.getColumnIndexOrThrow("is_email_verified")) == 1,
                     authProvider = c.getString(c.getColumnIndexOrThrow("auth_provider")),
+                    skillSmash = rParts.getOrNull(0)?.toIntOrNull() ?: 8,
+                    skillDefense = rParts.getOrNull(1)?.toIntOrNull() ?: 7,
+                    skillNet = rParts.getOrNull(2)?.toIntOrNull() ?: 8,
+                    skillFootwork = rParts.getOrNull(3)?.toIntOrNull() ?: 7,
+                    skillStamina = rParts.getOrNull(4)?.toIntOrNull() ?: 8,
+                    stringType = rParts.getOrNull(5)?.ifBlank { "Yonex BG65" } ?: "Yonex BG65",
+                    stringTensionKg = rParts.getOrNull(6)?.toDoubleOrNull() ?: 10.5,
+                    lastStrungDate = rParts.getOrNull(7)?.ifBlank { "15/11/2026" } ?: "15/11/2026",
+                    buddyUserIds = rParts.getOrNull(8)?.takeIf { it.isNotBlank() }?.split(LIST_DELIM) ?: emptyList(),
                 )
                 val pwd = c.getString(c.getColumnIndexOrThrow("password"))
                 list.add(StoredUserAccount(profile = profile, password = pwd))
@@ -420,7 +538,7 @@ class BadmiDatabaseHelper(context: Context) :
         }
         if (list.isEmpty()) {
             list.add(StoredUserAccount(BadmiSeedData.initialUser, "123456"))
-            list.add(StoredUserAccount(BadmiSeedData.managerUser, "123456"))
+            BadmiSeedData.partnerOwnerAccounts.forEach { (p, pw) -> list.add(StoredUserAccount(p, pw)) }
         }
         return list
     }
@@ -483,6 +601,8 @@ class BadmiDatabaseHelper(context: Context) :
             put("rating", court.rating)
             put("review_count", court.reviewCount)
             put("price_per_hour", court.pricePerHour)
+            put("peak_price_per_hour", court.peakPricePerHour)
+            put("weekend_extra", court.weekendExtra)
             put("opening_hours", court.openingHours)
             put("total_courts", court.totalCourts)
             put("surface_type", court.surfaceType)
@@ -493,6 +613,14 @@ class BadmiDatabaseHelper(context: Context) :
             put("longitude", court.longitude)
             put("has_coach", if (court.hasCoach) 1 else 0)
             put("phone_number", court.phoneNumber)
+            put("owner_id", court.ownerId)
+            put("description", court.description)
+            put("services_encoded", serializeServices(court.services))
+            put("bank_bin", court.bankBin)
+            put("bank_name", court.bankName)
+            put("bank_account", court.bankAccount)
+            put("bank_owner", court.bankOwner)
+            put("off_peak_discount", court.offPeakDiscountPercent)
         }
         db.insertWithOnConflict(TABLE_COURTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -505,10 +633,15 @@ class BadmiDatabaseHelper(context: Context) :
         val list = mutableListOf<Court>()
         readableDatabase.rawQuery("SELECT * FROM $TABLE_COURTS", null).use { c ->
             while (c.moveToNext()) {
+                val id = c.getString(c.getColumnIndexOrThrow("id"))
                 val amenitiesRaw = c.getString(c.getColumnIndexOrThrow("amenities"))
+                val servicesRaw = c.getString(c.getColumnIndexOrThrow("services_encoded"))
+                val services = deserializeServices(servicesRaw).ifEmpty {
+                    BadmiSeedData.defaultServicesForCourt(id)
+                }
                 list.add(
                     Court(
-                        id = c.getString(c.getColumnIndexOrThrow("id")),
+                        id = id,
                         name = c.getString(c.getColumnIndexOrThrow("name")),
                         tag = c.getString(c.getColumnIndexOrThrow("tag")),
                         address = c.getString(c.getColumnIndexOrThrow("address")),
@@ -517,6 +650,8 @@ class BadmiDatabaseHelper(context: Context) :
                         rating = c.getDouble(c.getColumnIndexOrThrow("rating")),
                         reviewCount = c.getInt(c.getColumnIndexOrThrow("review_count")),
                         pricePerHour = c.getInt(c.getColumnIndexOrThrow("price_per_hour")),
+                        peakPricePerHour = c.getInt(c.getColumnIndexOrThrow("peak_price_per_hour")),
+                        weekendExtra = c.getInt(c.getColumnIndexOrThrow("weekend_extra")),
                         openingHours = c.getString(c.getColumnIndexOrThrow("opening_hours")),
                         totalCourts = c.getInt(c.getColumnIndexOrThrow("total_courts")),
                         surfaceType = c.getString(c.getColumnIndexOrThrow("surface_type")),
@@ -527,6 +662,14 @@ class BadmiDatabaseHelper(context: Context) :
                         longitude = c.getDouble(c.getColumnIndexOrThrow("longitude")),
                         hasCoach = c.getInt(c.getColumnIndexOrThrow("has_coach")) == 1,
                         phoneNumber = c.getString(c.getColumnIndexOrThrow("phone_number")),
+                        ownerId = c.getString(c.getColumnIndexOrThrow("owner_id")),
+                        description = c.getString(c.getColumnIndexOrThrow("description")),
+                        services = services,
+                        bankBin = c.getString(c.getColumnIndexOrThrow("bank_bin")),
+                        bankName = c.getString(c.getColumnIndexOrThrow("bank_name")),
+                        bankAccount = c.getString(c.getColumnIndexOrThrow("bank_account")),
+                        bankOwner = c.getString(c.getColumnIndexOrThrow("bank_owner")),
+                        offPeakDiscountPercent = runCatching { c.getInt(c.getColumnIndexOrThrow("off_peak_discount")) }.getOrDefault(0),
                     )
                 )
             }
@@ -538,6 +681,7 @@ class BadmiDatabaseHelper(context: Context) :
         val cv = ContentValues().apply {
             put("id", review.id)
             put("court_id", review.courtId)
+            put("author_id", review.authorId)
             put("author_name", review.authorName)
             put("rating", review.rating)
             put("comment", review.comment)
@@ -558,6 +702,7 @@ class BadmiDatabaseHelper(context: Context) :
                     CourtReview(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
                         courtId = c.getString(c.getColumnIndexOrThrow("court_id")),
+                        authorId = c.getString(c.getColumnIndexOrThrow("author_id")),
                         authorName = c.getString(c.getColumnIndexOrThrow("author_name")),
                         rating = c.getDouble(c.getColumnIndexOrThrow("rating")),
                         comment = c.getString(c.getColumnIndexOrThrow("comment")),
@@ -569,18 +714,32 @@ class BadmiDatabaseHelper(context: Context) :
         return list
     }
 
-    // --- Booked Slots ---
-    fun loadBookedSlotMap(): Map<String, String> {
-        val map = mutableMapOf<String, String>()
-        readableDatabase.rawQuery("SELECT slot_key, booking_id FROM $TABLE_BOOKED_SLOTS", null).use { c ->
+    // --- Booked Slots & Manager Locks ---
+    fun loadSlotLockMap(): Map<String, SlotLockInfo> {
+        val map = mutableMapOf<String, SlotLockInfo>()
+        readableDatabase.rawQuery("SELECT slot_key, booking_id, lock_type, lock_note FROM $TABLE_BOOKED_SLOTS", null).use { c ->
             while (c.moveToNext()) {
-                map[c.getString(0)] = c.getString(1)
+                val key = c.getString(0)
+                map[key] = SlotLockInfo(
+                    slotKey = key,
+                    bookingId = c.getString(1),
+                    lockType = SlotLockType.fromCode(c.getString(2)),
+                    note = c.getString(3),
+                )
             }
         }
         return map
     }
 
-    fun insertBookedSlot(courtId: String, courtNumber: String, dateKey: String, timeSlot: String, bookingId: String) {
+    fun insertBookedSlot(
+        courtId: String,
+        courtNumber: String,
+        dateKey: String,
+        timeSlot: String,
+        bookingId: String,
+        lockType: SlotLockType = SlotLockType.BOOKING,
+        lockNote: String = "",
+    ) {
         val key = slotKey(courtId, courtNumber, dateKey, timeSlot)
         val cv = ContentValues().apply {
             put("slot_key", key)
@@ -589,8 +748,14 @@ class BadmiDatabaseHelper(context: Context) :
             put("date_key", dateKey)
             put("time_slot", timeSlot)
             put("booking_id", bookingId)
+            put("lock_type", lockType.code)
+            put("lock_note", lockNote)
         }
         writableDatabase.insertWithOnConflict(TABLE_BOOKED_SLOTS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteSlotByKey(slotKey: String) {
+        writableDatabase.delete(TABLE_BOOKED_SLOTS, "slot_key = ?", arrayOf(slotKey))
     }
 
     fun deleteBookedSlotsForBooking(bookingId: String) {
@@ -611,8 +776,10 @@ class BadmiDatabaseHelper(context: Context) :
             put("date", b.date)
             put("date_key", b.dateKey)
             put("time_slot", b.timeSlot)
+            put("selected_slots", b.selectedSlotTimes.joinToString(LIST_DELIM))
             put("duration_hours", b.durationHours)
             put("total_price", b.totalPrice)
+            put("paid_amount", b.paidAmount)
             put("status", b.status)
             put("qr_code", b.qrCode)
             put("payment_method", b.paymentMethod)
@@ -639,12 +806,14 @@ class BadmiDatabaseHelper(context: Context) :
         paymentStatus: String,
         cancelReason: String = "",
         checkedInAt: String = "",
+        paidAmount: Int? = null,
     ) {
         val cv = ContentValues().apply {
             put("status", status)
             put("payment_status", paymentStatus)
             if (cancelReason.isNotBlank()) put("cancel_reason", cancelReason)
             if (checkedInAt.isNotBlank()) put("checked_in_at", checkedInAt)
+            if (paidAmount != null) put("paid_amount", paidAmount)
         }
         writableDatabase.update(TABLE_BOOKINGS, cv, "id = ?", arrayOf(bookingId))
     }
@@ -653,6 +822,7 @@ class BadmiDatabaseHelper(context: Context) :
         val list = mutableListOf<BookingItem>()
         readableDatabase.rawQuery("SELECT * FROM $TABLE_BOOKINGS ORDER BY sort_order DESC", null).use { c ->
             while (c.moveToNext()) {
+                val slotsRaw = c.getString(c.getColumnIndexOrThrow("selected_slots"))
                 list.add(
                     BookingItem(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -665,8 +835,10 @@ class BadmiDatabaseHelper(context: Context) :
                         date = c.getString(c.getColumnIndexOrThrow("date")),
                         dateKey = c.getString(c.getColumnIndexOrThrow("date_key")),
                         timeSlot = c.getString(c.getColumnIndexOrThrow("time_slot")),
+                        selectedSlotTimes = if (slotsRaw.isBlank()) emptyList() else slotsRaw.split(LIST_DELIM),
                         durationHours = c.getInt(c.getColumnIndexOrThrow("duration_hours")),
                         totalPrice = c.getInt(c.getColumnIndexOrThrow("total_price")),
+                        paidAmount = c.getInt(c.getColumnIndexOrThrow("paid_amount")),
                         status = c.getString(c.getColumnIndexOrThrow("status")),
                         qrCode = c.getString(c.getColumnIndexOrThrow("qr_code")),
                         paymentMethod = c.getString(c.getColumnIndexOrThrow("payment_method")),
@@ -686,93 +858,34 @@ class BadmiDatabaseHelper(context: Context) :
         return list
     }
 
-    // --- Orders ---
-    private fun insertOrReplaceOrder(db: SQLiteDatabase, order: OrderItem, sortOrder: Long) {
-        val cv = ContentValues().apply {
-            put("id", order.id)
-            put("user_id", order.userId)
-            put("sort_order", sortOrder)
-            put("order_code", order.orderCode)
-            put("items_summary", order.itemsSummary)
-            put("total_items", order.totalItems)
-            put("subtotal", order.subtotal)
-            put("shipping_fee", order.shippingFee)
-            put("discount_amount", order.discountAmount)
-            put("total_price", order.totalPrice)
-            put("payment_method", order.paymentMethod)
-            put("shipping_address", order.shippingAddress)
-            put("receiver_name", order.receiverName)
-            put("receiver_phone", order.receiverPhone)
-            put("status", order.status)
-            put("created_at", order.createdAt)
-            put("voucher_code", order.voucherCode)
-            put("cancel_reason", order.cancelReason)
-        }
-        db.insertWithOnConflict(TABLE_ORDERS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    fun saveOrder(order: OrderItem, sortOrder: Long = System.currentTimeMillis()) {
-        insertOrReplaceOrder(writableDatabase, order, sortOrder)
-    }
-
-    fun updateOrderStatus(orderId: String, status: String, cancelReason: String = "") {
-        val cv = ContentValues().apply {
-            put("status", status)
-            if (cancelReason.isNotBlank()) put("cancel_reason", cancelReason)
-        }
-        writableDatabase.update(TABLE_ORDERS, cv, "id = ?", arrayOf(orderId))
-    }
-
-    fun loadOrders(): List<OrderItem> {
-        val list = mutableListOf<OrderItem>()
-        readableDatabase.rawQuery("SELECT * FROM $TABLE_ORDERS ORDER BY sort_order DESC", null).use { c ->
-            while (c.moveToNext()) {
-                list.add(
-                    OrderItem(
-                        id = c.getString(c.getColumnIndexOrThrow("id")),
-                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
-                        orderCode = c.getString(c.getColumnIndexOrThrow("order_code")),
-                        itemsSummary = c.getString(c.getColumnIndexOrThrow("items_summary")),
-                        totalItems = c.getInt(c.getColumnIndexOrThrow("total_items")),
-                        subtotal = c.getInt(c.getColumnIndexOrThrow("subtotal")),
-                        shippingFee = c.getInt(c.getColumnIndexOrThrow("shipping_fee")),
-                        discountAmount = c.getInt(c.getColumnIndexOrThrow("discount_amount")),
-                        totalPrice = c.getInt(c.getColumnIndexOrThrow("total_price")),
-                        paymentMethod = c.getString(c.getColumnIndexOrThrow("payment_method")),
-                        shippingAddress = c.getString(c.getColumnIndexOrThrow("shipping_address")),
-                        receiverName = c.getString(c.getColumnIndexOrThrow("receiver_name")),
-                        receiverPhone = c.getString(c.getColumnIndexOrThrow("receiver_phone")),
-                        status = c.getString(c.getColumnIndexOrThrow("status")),
-                        createdAt = c.getString(c.getColumnIndexOrThrow("created_at")),
-                        voucherCode = c.getString(c.getColumnIndexOrThrow("voucher_code")),
-                        cancelReason = c.getString(c.getColumnIndexOrThrow("cancel_reason")),
-                    )
-                )
-            }
-        }
-        return list
-    }
-
     // --- Matches, Messages, Ratings ---
     private fun insertOrReplaceMatch(db: SQLiteDatabase, m: MatchItem, sortOrder: Long) {
         val cv = ContentValues().apply {
             put("id", m.id)
             put("sort_order", sortOrder)
             put("title", m.title)
+            put("court_id", m.courtId)
             put("court_name", m.courtName)
             put("address", m.address)
             put("date", m.date)
+            put("date_key", m.dateKey)
             put("time", m.time)
             put("format", m.format)
             put("skill_level", m.skillLevel)
             put("current_players", m.currentPlayers)
             put("max_players", m.maxPlayers)
             put("fee_per_player", m.feePerPlayer)
+            put("host_id", m.hostId)
             put("host_name", m.hostName)
             put("description", m.description)
             put("status", m.status)
             put("is_user_joined", if (m.isUserJoined) 1 else 0)
             put("participants", m.participants.joinToString(LIST_DELIM))
+            put("participant_ids", m.participantIds.joinToString(LIST_DELIM))
+            put("member_profiles_encoded", serializeMemberProfiles(m.memberProfiles))
+            put("rated_by_ids", m.ratedByUserIds.joinToString(LIST_DELIM))
+            put("linked_booking_id", m.linkedBookingId)
+            put("start_epoch_millis", m.startEpochMillis)
         }
         db.insertWithOnConflict(TABLE_MATCHES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -786,24 +899,35 @@ class BadmiDatabaseHelper(context: Context) :
         readableDatabase.rawQuery("SELECT * FROM $TABLE_MATCHES ORDER BY sort_order DESC", null).use { c ->
             while (c.moveToNext()) {
                 val partRaw = c.getString(c.getColumnIndexOrThrow("participants"))
+                val idsRaw = c.getString(c.getColumnIndexOrThrow("participant_ids"))
+                val ratedRaw = c.getString(c.getColumnIndexOrThrow("rated_by_ids"))
+                val membersRaw = c.getString(c.getColumnIndexOrThrow("member_profiles_encoded"))
                 list.add(
                     MatchItem(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
                         title = c.getString(c.getColumnIndexOrThrow("title")),
+                        courtId = c.getString(c.getColumnIndexOrThrow("court_id")),
                         courtName = c.getString(c.getColumnIndexOrThrow("court_name")),
                         address = c.getString(c.getColumnIndexOrThrow("address")),
                         date = c.getString(c.getColumnIndexOrThrow("date")),
+                        dateKey = c.getString(c.getColumnIndexOrThrow("date_key")),
                         time = c.getString(c.getColumnIndexOrThrow("time")),
                         format = c.getString(c.getColumnIndexOrThrow("format")),
                         skillLevel = c.getString(c.getColumnIndexOrThrow("skill_level")),
                         currentPlayers = c.getInt(c.getColumnIndexOrThrow("current_players")),
                         maxPlayers = c.getInt(c.getColumnIndexOrThrow("max_players")),
                         feePerPlayer = c.getInt(c.getColumnIndexOrThrow("fee_per_player")),
+                        hostId = c.getString(c.getColumnIndexOrThrow("host_id")),
                         hostName = c.getString(c.getColumnIndexOrThrow("host_name")),
                         description = c.getString(c.getColumnIndexOrThrow("description")),
                         status = c.getString(c.getColumnIndexOrThrow("status")),
                         isUserJoined = c.getInt(c.getColumnIndexOrThrow("is_user_joined")) == 1,
                         participants = if (partRaw.isBlank()) emptyList() else partRaw.split(LIST_DELIM),
+                        participantIds = if (idsRaw.isBlank()) emptyList() else idsRaw.split(LIST_DELIM),
+                        memberProfiles = deserializeMemberProfiles(membersRaw),
+                        ratedByUserIds = if (ratedRaw.isBlank()) emptyList() else ratedRaw.split(LIST_DELIM),
+                        linkedBookingId = c.getString(c.getColumnIndexOrThrow("linked_booking_id")),
+                        startEpochMillis = c.getLong(c.getColumnIndexOrThrow("start_epoch_millis")),
                     )
                 )
             }
@@ -816,6 +940,7 @@ class BadmiDatabaseHelper(context: Context) :
             put("id", msg.id)
             put("sort_order", sortOrder)
             put("match_id", msg.matchId)
+            put("sender_id", msg.senderId)
             put("sender_name", msg.senderName)
             put("message", msg.message)
             put("time_text", msg.timeText)
@@ -836,6 +961,7 @@ class BadmiDatabaseHelper(context: Context) :
                     MatchMessage(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
                         matchId = c.getString(c.getColumnIndexOrThrow("match_id")),
+                        senderId = c.getString(c.getColumnIndexOrThrow("sender_id")),
                         senderName = c.getString(c.getColumnIndexOrThrow("sender_name")),
                         message = c.getString(c.getColumnIndexOrThrow("message")),
                         timeText = c.getString(c.getColumnIndexOrThrow("time_text")),
@@ -850,6 +976,7 @@ class BadmiDatabaseHelper(context: Context) :
     fun saveMatchRating(rating: MatchRating) {
         val cv = ContentValues().apply {
             put("match_id", rating.matchId)
+            put("user_id", rating.userId)
             put("rating", rating.rating)
             put("comment", rating.comment)
             put("tags", rating.tags.joinToString(LIST_DELIM))
@@ -865,49 +992,12 @@ class BadmiDatabaseHelper(context: Context) :
                 list.add(
                     MatchRating(
                         matchId = c.getString(c.getColumnIndexOrThrow("match_id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
                         rating = c.getDouble(c.getColumnIndexOrThrow("rating")),
                         comment = c.getString(c.getColumnIndexOrThrow("comment")),
                         tags = if (tagsRaw.isBlank()) emptyList() else tagsRaw.split(LIST_DELIM),
                     )
                 )
-            }
-        }
-        return list
-    }
-
-    // --- Cart ---
-    private fun insertOrReplaceCartItem(db: SQLiteDatabase, item: CartItem) {
-        val cv = ContentValues().apply {
-            put("product_id", item.product.id)
-            put("selected_weight", item.selectedWeight)
-            put("quantity", item.quantity)
-        }
-        db.insertWithOnConflict(TABLE_CART, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-    }
-
-    fun syncCart(items: List<CartItem>) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete(TABLE_CART, null, null)
-            items.forEach { insertOrReplaceCartItem(db, it) }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-    }
-
-    fun loadCart(products: List<ProductItem>): List<CartItem> {
-        val list = mutableListOf<CartItem>()
-        readableDatabase.rawQuery("SELECT * FROM $TABLE_CART", null).use { c ->
-            while (c.moveToNext()) {
-                val prodId = c.getString(c.getColumnIndexOrThrow("product_id"))
-                val weight = c.getString(c.getColumnIndexOrThrow("selected_weight"))
-                val qty = c.getInt(c.getColumnIndexOrThrow("quantity"))
-                val product = products.find { it.id == prodId }
-                if (product != null) {
-                    list.add(CartItem(product = product, quantity = qty, selectedWeight = weight))
-                }
             }
         }
         return list
@@ -966,6 +1056,7 @@ class BadmiDatabaseHelper(context: Context) :
     private fun insertOrReplaceNotification(db: SQLiteDatabase, n: NotificationItem, sortOrder: Long) {
         val cv = ContentValues().apply {
             put("id", n.id)
+            put("user_id", n.userId)
             put("sort_order", sortOrder)
             put("title", n.title)
             put("message", n.message)
@@ -992,6 +1083,7 @@ class BadmiDatabaseHelper(context: Context) :
                 list.add(
                     NotificationItem(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
+                        userId = c.getString(c.getColumnIndexOrThrow("user_id")),
                         title = c.getString(c.getColumnIndexOrThrow("title")),
                         message = c.getString(c.getColumnIndexOrThrow("message")),
                         timeAgo = c.getString(c.getColumnIndexOrThrow("time_ago")),

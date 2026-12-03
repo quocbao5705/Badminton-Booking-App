@@ -19,7 +19,7 @@ class ExampleInstrumentedTest {
     val composeTestRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun sqlitePersistencePreservesCourtImagesAndMultiUserAccounts() {
+    fun sqlitePersistencePreservesPartnerCourtsServicesAndMultiUserAccounts() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("com.example.badmintonbookingapp", context.packageName)
 
@@ -27,18 +27,22 @@ class ExampleInstrumentedTest {
         helper.resetToSeed()
 
         val courts = helper.loadCourts()
-        assertTrue(courts.isNotEmpty())
-        assertTrue(courts.all { it.imageRes.startsWith("img_court_") })
+        assertEquals(10, courts.size)
+        assertTrue(courts.all { it.imageRes.startsWith("img_court_") && it.services.isNotEmpty() })
 
         val users = helper.loadAllUsers()
-        assertTrue(users.size >= 2)
-        assertTrue(users.any { it.profile.isManager })
+        assertTrue(users.size >= 11)
+        assertTrue(users.any { it.profile.isManager && it.profile.managedCourtId == "court_1" })
     }
 
     @Test
-    fun mainActivityLaunchesWelcomeOrHomeScreenCleanly() {
+    fun mainActivityLaunchesWelcomeOrWorkspaceScreenCleanly() {
         if (BadmiData.isLoggedIn) {
-            composeTestRule.onNodeWithText("Sân nổi bật gần bạn").assertExists()
+            if (BadmiData.sampleUser.isManager) {
+                composeTestRule.onNodeWithText("Cổng Chủ sân Đối tác").assertExists()
+            } else {
+                composeTestRule.onNodeWithText("Sân đối tác gần bạn").assertExists()
+            }
         } else {
             composeTestRule.onNodeWithText("BadmiSpot").assertExists()
         }

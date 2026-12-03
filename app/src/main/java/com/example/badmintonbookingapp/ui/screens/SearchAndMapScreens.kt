@@ -1,6 +1,10 @@
-package com.example.badmintonbookingapp.ui.screens
+﻿package com.example.badmintonbookingapp.ui.screens
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.location.LocationManager
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -8,9 +12,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,15 +36,49 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.badmintonbookingapp.data.BadmiData
+import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtFilterCriteria
+import com.example.badmintonbookingapp.model.CourtServiceItem
 import com.example.badmintonbookingapp.model.CourtSortOption
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
 import com.example.badmintonbookingapp.util.BadmiLocationHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
 @Composable
 fun SearchFilterScreen(
@@ -45,6 +90,8 @@ fun SearchFilterScreen(
     var distanceKm by remember { mutableFloatStateOf(existing.maxDistanceKm.toFloat().coerceIn(1f, 25f)) }
     var pricePerHour by remember { mutableFloatStateOf(existing.maxPrice.toFloat().coerceIn(80000f, 300000f)) }
     var selectedSurface by remember { mutableStateOf(existing.surfaceType) }
+    var availableTonightOnly by remember { mutableStateOf(existing.availableTonightOnly) }
+    var hasRentalServiceOnly by remember { mutableStateOf(existing.hasRentalServiceOnly) }
     val amenities = listOf("Bãi đỗ ô tô", "Máy lạnh", "Tắm nóng lạnh", "Căng vợt", "Wifi", "HLV hướng dẫn")
     var selectedAmenities by remember { mutableStateOf(existing.requiredAmenities) }
 
@@ -55,6 +102,8 @@ fun SearchFilterScreen(
         maxDistanceKm = distanceKm.toDouble(),
         surfaceType = selectedSurface,
         requiredAmenities = selectedAmenities,
+        availableTonightOnly = availableTonightOnly,
+        hasRentalServiceOnly = hasRentalServiceOnly,
         sortBy = existing.sortBy,
     )
     val matchingCount = BadmiData.searchCourts(previewCriteria).size
@@ -62,8 +111,8 @@ fun SearchFilterScreen(
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Tìm kiếm & Bộ lọc sân",
-                subtitle = "Tùy biến theo nhu cầu của bạn",
+                title = "Bộ lọc chuyên sâu cầu lông",
+                subtitle = "Tìm sân còn giờ trống, đúng mặt sân & tiện ích",
                 onBackClick = onBackClick,
                 actions = {
                     TextButton(onClick = {
@@ -71,6 +120,8 @@ fun SearchFilterScreen(
                         distanceKm = 25f
                         pricePerHour = 300000f
                         selectedSurface = "Tất cả"
+                        availableTonightOnly = false
+                        hasRentalServiceOnly = false
                         selectedAmenities = emptySet()
                     }) {
                         Text("Đặt lại", color = BadmiPrimary, fontSize = 12.sp)
@@ -86,7 +137,7 @@ fun SearchFilterScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     BadmiButton(
-                        text = "Áp dụng bộ lọc ($matchingCount sân phù hợp)",
+                        text = "Xem kết quả ($matchingCount sân đối tác phù hợp)",
                         onClick = {
                             BadmiData.updateCourtFilter(previewCriteria)
                             onApplyFilter()
@@ -103,8 +154,45 @@ fun SearchFilterScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Smart availability & in-venue gear switches
+            BadmiCard {
+                Text("Tiêu chí nhanh (Hơn Google Maps)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Còn sân trống tối nay (17:00 – 22:00)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = BadmiTextPrimary)
+                        Text("Chỉ hiện cụm sân còn ít nhất 1 khung giờ trống tối nay", fontSize = 11.sp, color = BadmiTextSecondary)
+                    }
+                    Switch(
+                        checked = availableTonightOnly,
+                        onCheckedChange = { availableTonightOnly = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = BadmiPrimary)
+                    )
+                }
+                HorizontalDivider(color = BadmiBorderLight, modifier = Modifier.padding(vertical = 8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Có quầy cho thuê vợt / giày / bán cầu", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = BadmiTextPrimary)
+                        Text("Tiện lợi cho người đi làm không mang sẵn dụng cụ", fontSize = 11.sp, color = BadmiTextSecondary)
+                    }
+                    Switch(
+                        checked = hasRentalServiceOnly,
+                        onCheckedChange = { hasRentalServiceOnly = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = BadmiPrimary)
+                    )
+                }
+            }
+
             // District Selector
             BadmiCard {
                 Text("Quận / Khu vực TP.HCM", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
@@ -115,7 +203,7 @@ fun SearchFilterScreen(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("Tất cả", "Bình Thạnh", "Tân Bình", "Phú Nhuận", "Quận 7", "Thủ Đức").forEach { dist ->
+                    listOf("Tất cả", "Bình Thạnh", "Quận 1", "Gò Vấp", "Tân Bình", "Phú Nhuận", "Quận 7", "Thủ Đức").forEach { dist ->
                         BadmiChip(
                             text = dist,
                             isSelected = selectedDistrict == dist,
@@ -151,7 +239,7 @@ fun SearchFilterScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Mức giá tối đa", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
+                    Text("Mức giá cơ bản tối đa", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
                     Text("${formatCurrency(pricePerHour.toInt())}/h", fontWeight = FontWeight.Bold, color = BadmiPrimary)
                 }
                 Slider(
@@ -234,8 +322,8 @@ fun SearchResultsScreen(
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Kết quả tìm kiếm",
-                subtitle = "Tìm thấy ${results.size} sân quanh bạn",
+                title = "Danh sách Sân Đối tác",
+                subtitle = "Tìm thấy ${results.size} cụm sân quanh bạn",
                 onBackClick = onBackClick,
                 actions = {
                     IconButton(onClick = onNavigateToMap) {
@@ -310,7 +398,7 @@ fun SearchResultsScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Thử nới lỏng khoảng cách, mức giá hoặc xóa từ khóa tìm kiếm.",
+                        text = "Thử nới lỏng khoảng cách, mức giá hoặc tắt lọc giờ tối.",
                         fontSize = 13.sp,
                         color = BadmiTextSecondary
                     )
@@ -345,42 +433,314 @@ fun SearchResultsScreen(
     }
 }
 
+private fun isSystemLocationEnabled(context: Context): Boolean {
+    return runCatching {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    }.getOrDefault(false)
+}
+
+private data class OsrmRouteResult(
+    val points: List<Point>,
+    val distanceKm: Double,
+    val durationMinutes: Int
+)
+
+private data class HcmPlacePreset(
+    val label: String,
+    val lat: Double,
+    val lng: Double
+)
+
+private val hcmPlacePresets = listOf(
+    HcmPlacePreset("Landmark 81", 10.7950, 106.7218),
+    HcmPlacePreset("Chợ Bến Thành", 10.7725, 106.6980),
+    HcmPlacePreset("ĐH Bách Khoa", 10.7721, 106.6579),
+    HcmPlacePreset("Emart Gò Vấp", 10.8226, 106.6929)
+)
+
+private suspend fun fetchOsrmRoute(
+    fromLat: Double,
+    fromLng: Double,
+    toLat: Double,
+    toLng: Double
+): OsrmRouteResult? = withContext(Dispatchers.IO) {
+    runCatching {
+        val url = URL(
+            "https://router.project-osrm.org/route/v1/driving/" +
+                "$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson"
+        )
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("User-Agent", "BadmiSpot-Android/1.0")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val json = JSONObject(body)
+        val routes = json.optJSONArray("routes") ?: return@runCatching null
+        if (routes.length() == 0) return@runCatching null
+        val first = routes.getJSONObject(0)
+        val distanceKm = first.optDouble("distance", 0.0) / 1000.0
+        val durationMin = (first.optDouble("duration", 0.0) / 60.0).toInt().coerceAtLeast(1)
+        val coords = first.getJSONObject("geometry").getJSONArray("coordinates")
+        val pts = buildList {
+            for (i in 0 until coords.length()) {
+                val pair = coords.getJSONArray(i)
+                add(Point.fromLngLat(pair.getDouble(0), pair.getDouble(1)))
+            }
+        }
+        OsrmRouteResult(pts, distanceKm, durationMin)
+    }.getOrNull()
+}
+
+private suspend fun searchHcmPlaceNominatim(query: String): HcmPlacePreset? = withContext(Dispatchers.IO) {
+    val clean = query.trim()
+    if (clean.isBlank()) return@withContext null
+    runCatching {
+        val encoded = URLEncoder.encode("$clean, Ho Chi Minh City, Vietnam", "UTF-8")
+        val url = URL("https://nominatim.openstreetmap.org/search?format=json&q=$encoded&limit=1")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            setRequestProperty("User-Agent", "BadmiSpot-Android/1.0")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val arr = JSONArray(body)
+        if (arr.length() == 0) return@runCatching null
+        val obj = arr.getJSONObject(0)
+        HcmPlacePreset(
+            label = clean,
+            lat = obj.getDouble("lat"),
+            lng = obj.getDouble("lon")
+        )
+    }.getOrNull()
+}
+
+private fun buildCourtFeatures(courts: List<Court>, selectedId: String): FeatureCollection {
+    val features = courts.map { c ->
+        Feature.fromGeometry(Point.fromLngLat(c.longitude, c.latitude)).apply {
+            addStringProperty("id", c.id)
+            addStringProperty("name", c.name)
+            addBooleanProperty("selected", c.id == selectedId)
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
+}
+
 @Composable
 fun CourtMapScreen(
-    onBackClick: () -> Unit,
+    onBackClick: (() -> Unit)? = null,
+    onNavigateToFilter: () -> Unit = {},
     onNavigateToCourtDetail: (String) -> Unit,
     onNavigateToBookingSlot: (String) -> Unit = onNavigateToCourtDetail
 ) {
-    val courts = BadmiData.sampleCourts
+    val allCourts = BadmiData.sampleCourts
     val userLoc = BadmiData.userLocation
-    var selectedCourtId by remember { mutableStateOf(courts.minByOrNull { it.distanceKm }?.id ?: "court_1") }
-    val selectedCourt = courts.find { it.id == selectedCourtId } ?: courts.first()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    if (allCourts.isEmpty()) {
+        EmptyStateView("Chưa có dữ liệu sân", "Hệ thống đang tải danh sách sân đối tác.")
+        return
+    }
+
+    val districts = listOf("Tất cả", "Bình Thạnh", "Quận 1", "Gò Vấp", "Tân Bình", "Quận 7", "Phú Nhuận", "Thủ Đức")
+    var selectedDistrict by remember { mutableStateOf("Tất cả") }
+    var placeSearchQuery by remember { mutableStateOf("") }
+    var activePlaceLabel by remember { mutableStateOf<String?>(null) }
+    val filteredCourts = remember(allCourts, selectedDistrict) {
+        val base = if (selectedDistrict == "Tất cả") allCourts
+        else allCourts.filter { it.district.equals(selectedDistrict, ignoreCase = true) }
+        base.sortedBy { it.distanceKm }
+    }
+
+    var selectedCourtId by remember {
+        mutableStateOf(allCourts.minByOrNull { it.distanceKm }?.id ?: allCourts.first().id)
+    }
+    var gpsProviderEnabled by remember { mutableStateOf(isSystemLocationEnabled(context)) }
+    var hasLocationPermission by remember { mutableStateOf(BadmiLocationHelper.hasLocationPermission(context)) }
+    var routeSummary by remember { mutableStateOf<OsrmRouteResult?>(null) }
+    var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
+    var mapStyleLoaded by remember { mutableStateOf(false) }
+    val carouselState = rememberLazyListState()
 
     val permLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> BadmiData.refreshUserLocation(context) }
+    ) { grants ->
+        val granted = grants.values.any { it }
+        hasLocationPermission = granted || BadmiLocationHelper.hasLocationPermission(context)
+        gpsProviderEnabled = isSystemLocationEnabled(context)
+        BadmiData.refreshUserLocation(context)
+    }
 
-    val allLats = courts.map { it.latitude } + userLoc.latitude
-    val allLngs = courts.map { it.longitude } + userLoc.longitude
-    val minLat = allLats.min()
-    val maxLat = allLats.max().coerceAtLeast(minLat + 0.01)
-    val minLng = allLngs.min()
-    val maxLng = allLngs.max().coerceAtLeast(minLng + 0.01)
+    LaunchedEffect(Unit) {
+        hasLocationPermission = BadmiLocationHelper.hasLocationPermission(context)
+        gpsProviderEnabled = isSystemLocationEnabled(context)
+        if (!hasLocationPermission) {
+            permLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else {
+            BadmiData.refreshUserLocation(context)
+        }
+    }
 
-    val mapCanvasBg = if (BadmiThemeState.isDark) Color(0xFF111D18) else Color(0xFFE5EDE8)
-    val mapRoadLine = if (BadmiThemeState.isDark) Color(0xFF1A2B24) else Color(0xFFD4E2D8)
+    val isDark = BadmiThemeState.isDark
+    val styleUrl = remember(isDark) {
+        if (isDark) "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+        else "https://tiles.openfreemap.org/styles/liberty"
+    }
+
+    val mapView = remember {
+        MapLibre.getInstance(context.applicationContext)
+        MapView(context).apply { onCreate(null) }
+    }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(mapLibreMap, styleUrl) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        mapStyleLoaded = false
+        map.setStyle(Style.Builder().fromUri(styleUrl)) { style ->
+            style.addSource(GeoJsonSource("user-source", Feature.fromGeometry(Point.fromLngLat(userLoc.longitude, userLoc.latitude))))
+            style.addSource(GeoJsonSource("route-source", FeatureCollection.fromFeatures(emptyArray())))
+            style.addSource(GeoJsonSource("courts-source", buildCourtFeatures(filteredCourts, selectedCourtId)))
+
+            style.addLayer(
+                LineLayer("route-layer", "route-source").withProperties(
+                    PropertyFactory.lineColor("#0F9D58"),
+                    PropertyFactory.lineWidth(4.5f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+                )
+            )
+
+            style.addLayer(
+                CircleLayer("user-pulse-layer", "user-source").withProperties(
+                    PropertyFactory.circleRadius(12f),
+                    PropertyFactory.circleColor("#2563EB"),
+                    PropertyFactory.circleOpacity(0.22f)
+                )
+            )
+            style.addLayer(
+                CircleLayer("user-dot-layer", "user-source").withProperties(
+                    PropertyFactory.circleRadius(6.5f),
+                    PropertyFactory.circleColor("#2563EB"),
+                    PropertyFactory.circleStrokeWidth(2.5f),
+                    PropertyFactory.circleStrokeColor("#FFFFFF")
+                )
+            )
+
+            style.addLayer(
+                CircleLayer("courts-circle-layer", "courts-source").withProperties(
+                    PropertyFactory.circleRadius(
+                        Expression.switchCase(Expression.get("selected"), Expression.literal(11f), Expression.literal(8.5f))
+                    ),
+                    PropertyFactory.circleColor(
+                        Expression.switchCase(Expression.get("selected"), Expression.literal("#EA580C"), Expression.literal("#0F9D58"))
+                    ),
+                    PropertyFactory.circleStrokeWidth(2.5f),
+                    PropertyFactory.circleStrokeColor("#FFFFFF")
+                )
+            )
+
+            style.addLayer(
+                SymbolLayer("courts-label-layer", "courts-source").withProperties(
+                    PropertyFactory.textField(Expression.get("name")),
+                    PropertyFactory.textSize(11f),
+                    PropertyFactory.textOffset(arrayOf(0f, 1.5f)),
+                    PropertyFactory.textColor(if (isDark) "#F3F4F6" else "#111827"),
+                    PropertyFactory.textHaloColor(if (isDark) "#111827" else "#FFFFFF"),
+                    PropertyFactory.textHaloWidth(1.5f),
+                    PropertyFactory.textAllowOverlap(false)
+                )
+            )
+
+            mapStyleLoaded = true
+        }
+    }
+
+    LaunchedEffect(mapStyleLoaded, userLoc.latitude, userLoc.longitude) {
+        if (!mapStyleLoaded) return@LaunchedEffect
+        mapLibreMap?.style?.getSourceAs<GeoJsonSource>("user-source")?.setGeoJson(
+            Feature.fromGeometry(Point.fromLngLat(userLoc.longitude, userLoc.latitude))
+        )
+    }
+
+    LaunchedEffect(mapStyleLoaded, filteredCourts, selectedCourtId) {
+        if (!mapStyleLoaded) return@LaunchedEffect
+        mapLibreMap?.style?.getSourceAs<GeoJsonSource>("courts-source")?.setGeoJson(
+            buildCourtFeatures(filteredCourts, selectedCourtId)
+        )
+    }
+
+    LaunchedEffect(mapStyleLoaded, selectedCourtId, userLoc.latitude, userLoc.longitude) {
+        val court = allCourts.find { it.id == selectedCourtId } ?: return@LaunchedEffect
+        val osrm = fetchOsrmRoute(userLoc.latitude, userLoc.longitude, court.latitude, court.longitude)
+        routeSummary = osrm
+        if (mapStyleLoaded) {
+            val routeGeo = if (osrm != null && osrm.points.size >= 2) {
+                FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(osrm.points)))
+            } else {
+                FeatureCollection.fromFeature(
+                    Feature.fromGeometry(
+                        LineString.fromLngLats(
+                            listOf(
+                                Point.fromLngLat(userLoc.longitude, userLoc.latitude),
+                                Point.fromLngLat(court.longitude, court.latitude)
+                            )
+                        )
+                    )
+                )
+            }
+            mapLibreMap?.style?.getSourceAs<GeoJsonSource>("route-source")?.setGeoJson(routeGeo)
+        }
+    }
 
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Định vị sân gần bạn",
+                title = "Bản đồ ${allCourts.size} Sân Đối tác",
                 subtitle = userLoc.statusLabel,
-                onBackClick = onBackClick,
+                showBack = onBackClick != null,
+                onBackClick = onBackClick ?: {},
                 actions = {
+                    IconButton(onClick = onNavigateToFilter) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Bộ lọc nâng cao",
+                            tint = BadmiPrimary
+                        )
+                    }
                     IconButton(onClick = {
+                        gpsProviderEnabled = isSystemLocationEnabled(context)
                         if (BadmiLocationHelper.hasLocationPermission(context)) {
                             BadmiData.refreshUserLocation(context)
+                            mapLibreMap?.animateCamera(
+                                CameraUpdateFactory.newLatLngZoom(
+                                    LatLng(userLoc.latitude, userLoc.longitude),
+                                    13.8
+                                )
+                            )
                         } else {
                             permLauncher.launch(
                                 arrayOf(
@@ -392,7 +752,7 @@ fun CourtMapScreen(
                     }) {
                         Icon(
                             imageVector = Icons.Default.MyLocation,
-                            contentDescription = "Cập nhật GPS",
+                            contentDescription = "Định vị GPS",
                             tint = BadmiPrimary
                         )
                     }
@@ -400,187 +760,483 @@ fun CourtMapScreen(
             )
         }
     ) { innerPadding ->
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(mapCanvasBg)
                 .padding(innerPadding)
+                .padding(bottom = if (onBackClick == null) 72.dp else 0.dp)
         ) {
-            val mapWidth = maxWidth
-            val mapHeight = maxHeight
+            AndroidView(
+                factory = {
+                    mapView.getMapAsync { map ->
+                        mapLibreMap = map
+                        map.uiSettings.isCompassEnabled = true
+                        map.uiSettings.isRotateGesturesEnabled = true
+                        map.uiSettings.isTiltGesturesEnabled = true
+                        val boundsBuilder = LatLngBounds.Builder()
+                            .include(LatLng(userLoc.latitude, userLoc.longitude))
+                        allCourts.forEach { boundsBuilder.include(LatLng(it.latitude, it.longitude)) }
+                        map.moveCamera(CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), 90))
+                        map.addOnMapClickListener { point ->
+                            val screenPoint = map.projection.toScreenLocation(point)
+                            val hit = map.queryRenderedFeatures(screenPoint, "courts-circle-layer")
+                            val tappedId = hit.firstOrNull()?.getStringProperty("id")
+                            if (!tappedId.isNullOrBlank()) {
+                                selectedCourtId = tappedId
+                                val idx = filteredCourts.indexOfFirst { it.id == tappedId }
+                                if (idx >= 0) {
+                                    scope.launch { carouselState.animateScrollToItem(idx) }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                    mapView
+                },
+                modifier = Modifier.fillMaxSize()
+            )
 
             Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceAround
-            ) {
-                repeat(6) {
-                    HorizontalDivider(color = mapRoadLine, thickness = 6.dp)
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.SpaceAround
-            ) {
-                repeat(4) {
-                    VerticalDivider(color = mapRoadLine, thickness = 6.dp)
-                }
-            }
-
-            // Real GPS User Location Pin
-            val userNormX = ((userLoc.longitude - minLng) / (maxLng - minLng)).toFloat().coerceIn(0f, 1f)
-            val userNormY = (1f - ((userLoc.latitude - minLat) / (maxLat - minLat)).toFloat()).coerceIn(0f, 1f)
-            Box(
                 modifier = Modifier
-                    .offset(x = mapWidth * (0.10f + userNormX * 0.72f), y = mapHeight * (0.08f + userNormY * 0.48f))
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
+                Surface(
+                    color = BadmiSurface.copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                        .border(1.dp, BadmiBorderLight, RoundedCornerShape(14.dp))
+                ) {
+                    Row(
                         modifier = Modifier
-                            .size(18.dp)
-                            .background(BadmiBlue, CircleShape)
-                            .border(3.dp, Color.White, CircleShape)
-                    )
-                    Surface(color = BadmiBlue, shape = RoundedCornerShape(6.dp)) {
-                        Text(
-                            text = if (userLoc.isRealGps) "GPS của bạn" else "TP.HCM",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = BadmiPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = placeSearchQuery,
+                            onValueChange = { placeSearchQuery = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                color = BadmiTextPrimary,
+                                fontSize = 13.sp
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    val q = placeSearchQuery.trim()
+                                    if (q.isNotBlank()) {
+                                        scope.launch {
+                                            val found = searchHcmPlaceNominatim(q)
+                                            if (found != null) {
+                                                activePlaceLabel = found.label
+                                                mapLibreMap?.animateCamera(
+                                                    CameraUpdateFactory.newCameraPosition(
+                                                        CameraPosition.Builder()
+                                                            .target(LatLng(found.lat, found.lng))
+                                                            .zoom(14.2)
+                                                            .tilt(35.0)
+                                                            .build()
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            ),
+                            decorationBox = { inner ->
+                                if (placeSearchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Tìm địa điểm TP.HCM (Landmark 81, Bến Thành...)",
+                                        fontSize = 12.sp,
+                                        color = BadmiTextMuted
+                                    )
+                                }
+                                inner()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 8.dp)
+                        )
+                        if (placeSearchQuery.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    placeSearchQuery = ""
+                                    activePlaceLabel = null
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Xóa",
+                                    tint = BadmiTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            // Interactive Court Pins positioned by real lat/lng
-            courts.forEach { court ->
-                val normX = ((court.longitude - minLng) / (maxLng - minLng)).toFloat().coerceIn(0f, 1f)
-                val normY = (1f - ((court.latitude - minLat) / (maxLat - minLat)).toFloat()).coerceIn(0f, 1f)
-                val pinX = mapWidth * (0.10f + normX * 0.72f)
-                val pinY = mapHeight * (0.08f + normY * 0.48f)
-                val isSelected = court.id == selectedCourt.id
-
-                Column(
+                Row(
                     modifier = Modifier
-                        .offset(x = pinX, y = pinY)
-                        .clickable { selectedCourtId = court.id },
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        color = if (isSelected) BadmiPrimary else BadmiSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = if (isSelected) 8.dp else 3.dp,
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.5.dp,
-                            if (isSelected) BadmiMint else BadmiPrimary
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    hcmPlacePresets.forEach { preset ->
+                        val isActive = activePlaceLabel == preset.label
+                        Surface(
+                            color = if (isActive) BadmiPrimaryDark else BadmiSurface.copy(alpha = 0.94f),
+                            shape = RoundedCornerShape(14.dp),
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .border(1.dp, BadmiBorderLight, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    placeSearchQuery = preset.label
+                                    activePlaceLabel = preset.label
+                                    mapLibreMap?.animateCamera(
+                                        CameraUpdateFactory.newCameraPosition(
+                                            CameraPosition.Builder()
+                                                .target(LatLng(preset.lat, preset.lng))
+                                                .zoom(14.2)
+                                                .tilt(35.0)
+                                                .build()
+                                        )
+                                    )
+                                }
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.SportsTennis,
-                                contentDescription = null,
-                                tint = if (isSelected) Color.White else BadmiPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = BadmiLocationHelper.formatDistanceKm(court.distanceKm),
+                                text = preset.label,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) Color.White else BadmiTextAccent
+                                fontWeight = FontWeight.Medium,
+                                color = if (isActive) Color.White else BadmiTextSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
+                }
+
+                if (!hasLocationPermission || !gpsProviderEnabled) {
                     Surface(
-                        color = if (isSelected) BadmiPrimaryDark else BadmiSurface.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(6.dp)
+                        color = BadmiSurface.copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(14.dp),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp)
+                            .border(1.dp, BadmiPrimary.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
                     ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationSearching,
+                                    contentDescription = null,
+                                    tint = BadmiPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (!hasLocationPermission) {
+                                        "Cấp quyền vị trí để tìm sân gần bạn nhất"
+                                    } else {
+                                        "Bật GPS điện thoại để định vị chính xác"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = BadmiTextPrimary
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    if (!hasLocationPermission) {
+                                        permLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    } else {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                        }
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (!hasLocationPermission) "Cấp quyền" else "Bật GPS",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BadmiPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    districts.forEach { dist ->
+                        val count = if (dist == "Tất cả") allCourts.size
+                        else allCourts.count { it.district.equals(dist, ignoreCase = true) }
+                        val isSel = selectedDistrict == dist
+                        Surface(
+                            color = if (isSel) BadmiPrimary else BadmiSurface.copy(alpha = 0.96f),
+                            shape = RoundedCornerShape(20.dp),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .border(
+                                    1.dp,
+                                    if (isSel) BadmiMint else BadmiBorder,
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .clickable {
+                                    selectedDistrict = dist
+                                    val nextList = if (dist == "Tất cả") allCourts
+                                    else allCourts.filter { it.district.equals(dist, ignoreCase = true) }
+                                    nextList.minByOrNull { it.distanceKm }?.let { first ->
+                                        selectedCourtId = first.id
+                                        mapLibreMap?.animateCamera(
+                                            CameraUpdateFactory.newLatLngZoom(
+                                                LatLng(first.latitude, first.longitude),
+                                                13.5
+                                            )
+                                        )
+                                    }
+                                    scope.launch { carouselState.animateScrollToItem(0) }
+                                }
+                        ) {
+                            Text(
+                                text = "$dist ($count)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSel) Color.White else BadmiTextPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            routeSummary?.let { osrm ->
+                Surface(
+                    color = BadmiSurface.copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(16.dp),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 14.dp, bottom = 162.dp)
+                        .border(1.dp, BadmiPrimary.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TwoWheeler,
+                            contentDescription = null,
+                            tint = BadmiPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
-                            text = court.district,
-                            fontSize = 9.sp,
+                            text = "~${osrm.durationMinutes} phút (${String.format("%.1f", osrm.distanceKm)} km đường đi)",
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isSelected) Color.White else BadmiTextPrimary,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            color = BadmiTextPrimary
                         )
                     }
                 }
             }
 
-            // Bottom Selected Court Floating Card
-            Box(
+            SmallFloatingActionButton(
+                onClick = {
+                    gpsProviderEnabled = isSystemLocationEnabled(context)
+                    if (BadmiLocationHelper.hasLocationPermission(context)) {
+                        BadmiData.refreshUserLocation(context)
+                        mapLibreMap?.animateCamera(
+                            CameraUpdateFactory.newLatLngZoom(
+                                LatLng(userLoc.latitude, userLoc.longitude),
+                                14.0
+                            )
+                        )
+                    } else {
+                        permLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    }
+                },
+                containerColor = BadmiSurface,
+                contentColor = BadmiPrimary,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 14.dp, bottom = 158.dp)
+            ) {
+                Icon(imageVector = Icons.Default.MyLocation, contentDescription = "Vị trí của tôi")
+            }
+
+            LazyRow(
+                state = carouselState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .padding(16.dp)
+                    .padding(bottom = 12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                BadmiCard(onClick = { onNavigateToCourtDetail(selectedCourt.id) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        BadmiResImage(
-                            resName = selectedCourt.imageRes,
-                            contentDescription = selectedCourt.name,
-                            modifier = Modifier
-                                .size(72.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            BadmiBadge(text = "${selectedCourt.district} • ${BadmiLocationHelper.formatDistanceKm(selectedCourt.distanceKm)}")
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = selectedCourt.name,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = BadmiTextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = selectedCourt.address,
-                                fontSize = 11.sp,
-                                color = BadmiTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "${formatCurrency(selectedCourt.pricePerHour)}/giờ",
-                                fontWeight = FontWeight.Bold,
-                                color = BadmiPrimary,
-                                fontSize = 13.sp
-                            )
-                        }
-
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            Button(
-                                onClick = { onNavigateToBookingSlot(selectedCourt.id) },
-                                shape = RoundedCornerShape(18.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text("Đặt sân", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    BadmiLocationHelper.openGoogleMapsDirections(
-                                        context,
-                                        selectedCourt.latitude,
-                                        selectedCourt.longitude,
-                                        selectedCourt.name
+                items(filteredCourts, key = { it.id }) { court ->
+                    val isSelected = court.id == selectedCourtId
+                    val openHours = BadmiData.countOpenHourWindowsToday(court)
+                    Box(modifier = Modifier.width(316.dp)) {
+                        BadmiCard(
+                            isSelected = isSelected,
+                            onClick = {
+                                selectedCourtId = court.id
+                                mapLibreMap?.animateCamera(
+                                    CameraUpdateFactory.newCameraPosition(
+                                        CameraPosition.Builder()
+                                            .target(LatLng(court.latitude, court.longitude))
+                                            .zoom(14.5)
+                                            .tilt(30.0)
+                                            .build()
                                     )
-                                },
-                                shape = RoundedCornerShape(18.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Chỉ đường", fontSize = 11.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(76.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(1.dp, BadmiBorderLight, RoundedCornerShape(12.dp))
+                                ) {
+                                    BadmiResImage(
+                                        resName = court.imageRes,
+                                        contentDescription = court.name,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = BadmiPrimaryDark.copy(alpha = 0.9f),
+                                        shape = RoundedCornerShape(bottomEnd = 8.dp),
+                                        modifier = Modifier.align(Alignment.TopStart)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Star,
+                                                contentDescription = null,
+                                                tint = BadmiStar,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            Text(
+                                                text = "${court.rating}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        BadmiBadge(text = "${court.district} • ${BadmiLocationHelper.formatDistanceKm(court.distanceKm)}")
+                                        BadmiBadge(
+                                            text = "Trống ${openHours}h",
+                                            containerColor = BadmiMintSoft,
+                                            contentColor = BadmiTextAccent
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = court.name,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = BadmiTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Từ ${formatCurrency(court.pricePerHour)}/h • ${court.totalCourts} sân",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = BadmiPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Button(
+                                            onClick = { onNavigateToBookingSlot(court.id) },
+                                            shape = RoundedCornerShape(16.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Đặt sân", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                BadmiLocationHelper.openGoogleMapsDirections(
+                                                    context,
+                                                    court.latitude,
+                                                    court.longitude,
+                                                    court.name
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Chỉ đường", fontSize = 11.sp)
+                                        }
+                                        TextButton(
+                                            onClick = { onNavigateToCourtDetail(court.id) },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Chi tiết", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = BadmiTextSecondary)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -597,10 +1253,21 @@ fun CourtDetailScreen(
     onBackClick: () -> Unit,
     onBookSlotClick: () -> Unit
 ) {
-    val court = BadmiData.sampleCourts.find { it.id == courtId } ?: BadmiData.sampleCourts[0]
+    val court = BadmiData.sampleCourts.find { it.id == courtId } ?: BadmiData.sampleCourts.firstOrNull()
+    if (court == null) {
+        EmptyStateView("Không tìm thấy sân", "Cụm sân này hiện không tồn tại.")
+        return
+    }
     val reviews = BadmiData.getReviewsForCourt(court.id)
+    val courtServices = court.services.filter { it.isAvailable }
+    val openHoursToday = BadmiData.countOpenHourWindowsToday(court)
     val context = LocalContext.current
     var showReviewDialog by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val gallery = remember(court.id, court.imageRes, court.galleryImages) {
+        (listOf(court.imageRes) + court.galleryImages).filter { it.isNotBlank() }.distinct()
+    }
+    val pagerState = rememberPagerState(pageCount = { gallery.size.coerceAtLeast(1) })
 
     Scaffold(
         bottomBar = {
@@ -612,15 +1279,16 @@ fun CourtDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Giá thuê sân", fontSize = 12.sp, color = BadmiTextSecondary)
+                        Text("Giá sân (Sáng/Thường → Giờ vàng)", fontSize = 11.sp, color = BadmiTextSecondary)
                         Text(
-                            text = "${formatCurrency(court.pricePerHour)}/h",
-                            fontSize = 18.sp,
+                            text = "${formatCurrency(court.pricePerHour)} – ${formatCurrency(court.peakPricePerHour)}/h",
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = BadmiPrimary
                         )
@@ -632,7 +1300,7 @@ fun CourtDetailScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
                         modifier = Modifier.height(48.dp)
                     ) {
-                        Text("Đặt sân ngay →", fontWeight = FontWeight.Bold)
+                        Text("Chọn giờ & Đặt sân →", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -651,17 +1319,22 @@ fun CourtDetailScreen(
                     .height(230.dp)
                     .background(BadmiPrimaryDark)
             ) {
-                BadmiResImage(
-                    resName = court.imageRes,
-                    contentDescription = court.name,
+                HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier.fillMaxSize()
-                )
+                ) { page ->
+                    BadmiResImage(
+                        resName = gallery.getOrElse(page) { court.imageRes },
+                        contentDescription = court.name,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent, Color.Black.copy(alpha = 0.35f))
+                                colors = listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent, Color.Black.copy(alpha = 0.4f))
                             )
                         )
                 )
@@ -690,6 +1363,27 @@ fun CourtDetailScreen(
                         )
                     }
                 }
+
+                if (gallery.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        repeat(gallery.size) { index ->
+                            Box(
+                                modifier = Modifier
+                                    .size(if (pagerState.currentPage == index) 8.dp else 6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (pagerState.currentPage == index) Color.White
+                                        else Color.White.copy(alpha = 0.45f)
+                                    )
+                            )
+                        }
+                    }
+                }
             }
 
             Column(
@@ -703,12 +1397,19 @@ fun CourtDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BadmiBadge(text = court.tag)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BadmiBadge(text = court.tag)
+                        BadmiBadge(
+                            text = "Còn $openHoursToday giờ trống hôm nay",
+                            containerColor = BadmiMintSoft,
+                            contentColor = BadmiTextAccent
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Star, contentDescription = null, tint = BadmiStar, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "${court.rating} (${court.reviewCount} đánh giá)",
+                            text = "${court.rating} (${court.reviewCount})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = BadmiTextPrimary
@@ -723,6 +1424,15 @@ fun CourtDetailScreen(
                     color = BadmiTextPrimary
                 )
 
+                if (court.description.isNotBlank()) {
+                    Text(
+                        text = court.description,
+                        fontSize = 13.sp,
+                        color = BadmiTextSecondary,
+                        lineHeight = 18.sp
+                    )
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.LocationOn, contentDescription = null, tint = BadmiPrimary, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -733,7 +1443,7 @@ fun CourtDetailScreen(
                     )
                 }
 
-                // Real-world quick actions: Direct Phone Call & Google Maps Directions
+                // Direct Phone Call & Google Maps Directions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -745,7 +1455,7 @@ fun CourtDetailScreen(
                     ) {
                         Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Gọi sân", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Gọi chủ sân", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = {
@@ -760,67 +1470,141 @@ fun CourtDetailScreen(
                     }
                 }
 
-                HorizontalDivider(color = BadmiBorderLight)
-
-                Text("Tiện ích tại sân", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    court.amenities.forEach { item ->
-                        BadmiBadge(text = item, containerColor = BadmiSurfaceVariant, contentColor = BadmiTextPrimary)
-                    }
-                }
-
-                BadmiCard {
-                    Text("Thông số sân bãi", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    InfoRow(label = "Quy mô", value = "${court.totalCourts} sân tiêu chuẩn")
-                    InfoRow(label = "Chất liệu mặt sân", value = court.surfaceType)
-                    InfoRow(label = "Giờ mở cửa", value = court.openingHours)
-                    InfoRow(label = "Hotline sân", value = court.phoneNumber)
-                    InfoRow(label = "Khoảng cách GPS", value = BadmiLocationHelper.formatDistanceKm(court.distanceKm))
-                }
-
+                // 3-Tab Switcher: Tổng quan & Giá | Đồ thuê tại sân | Đánh giá
+                val tabs = listOf(
+                    "Tổng quan & Giá",
+                    "Đồ thuê (${courtServices.size})",
+                    "Đánh giá (${reviews.size})"
+                )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Đánh giá từ người chơi (${reviews.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
-                    TextButton(onClick = { showReviewDialog = true }) {
-                        Text("+ Viết đánh giá", color = BadmiPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-
-                if (reviews.isEmpty()) {
-                    BadmiCard {
-                        Text(
-                            text = "Chưa có nhận xét nào. Hãy là người đầu tiên đánh giá sân này!",
-                            fontSize = 12.sp,
-                            color = BadmiTextSecondary
+                    tabs.forEachIndexed { idx, label ->
+                        BadmiChip(
+                            text = label,
+                            isSelected = selectedTab == idx,
+                            onClick = { selectedTab = idx }
                         )
                     }
-                } else {
-                    reviews.forEach { review ->
-                        BadmiCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(review.authorName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Star, contentDescription = null, tint = BadmiStar, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text("${review.rating}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+                }
+
+                when (selectedTab) {
+                    0 -> {
+                        if (court.offPeakDiscountPercent > 0) {
+                            BadmiCard(accentBorderColor = BadmiOrange) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalOffer,
+                                        contentDescription = null,
+                                        tint = BadmiOrange,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Ưu đãi giờ trưa (11:00–16:00): Giảm ${court.offPeakDiscountPercent}% trực tiếp trên giá sân",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = BadmiTextPrimary
+                                    )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(review.comment, fontSize = 12.sp, color = BadmiTextSecondary)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(review.createdAt, fontSize = 10.sp, color = BadmiTextMuted)
+                        }
+
+                        // Bảng giá chi tiết của Sân Đối tác
+                        BadmiCard {
+                            Text("Bảng giá & Thông số sân", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            InfoRow(label = "Sáng sớm (06:00 – 08:00)", value = "${formatCurrency((court.pricePerHour - 15000).coerceAtLeast(60000))}/h")
+                            InfoRow(label = "Giờ tiêu chuẩn (08:00 – 17:00)", value = "${formatCurrency(court.pricePerHour)}/h")
+                            InfoRow(label = "Giờ vàng tối (17:00 – 21:00)", value = "${formatCurrency(court.peakPricePerHour)}/h", isBold = true, valueColor = BadmiPrimary)
+                            InfoRow(label = "Phụ thu Thứ 7 & Chủ Nhật", value = "+${formatCurrency(court.weekendExtra)}/h", valueColor = BadmiOrange)
+                            HorizontalDivider(color = BadmiBorderLight, modifier = Modifier.padding(vertical = 6.dp))
+                            InfoRow(label = "Quy mô & Mặt sân", value = "${court.totalCourts} sân • ${court.surfaceType}")
+                            InfoRow(label = "Giờ mở cửa", value = court.openingHours)
+                            InfoRow(label = "Ngân hàng VietQR", value = "${court.bankName} • ${court.bankAccount}")
+                        }
+
+                        Text("Tiện ích cụm sân", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            court.amenities.forEach { item ->
+                                BadmiBadge(text = item, containerColor = BadmiSurfaceVariant, contentColor = BadmiTextPrimary)
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        if (courtServices.isEmpty()) {
+                            BadmiCard {
+                                Text(
+                                    text = "Sân này hiện chưa mở bán/cho thuê dụng cụ trực tuyến.",
+                                    fontSize = 13.sp,
+                                    color = BadmiTextSecondary
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Do chủ sân cung cấp trực tiếp • Chọn mượn/mua kèm ngay ở bước xác nhận đặt sân",
+                                fontSize = 12.sp,
+                                color = BadmiTextSecondary
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                courtServices.forEach { srv ->
+                                    CourtServiceShowcaseRow(service = srv)
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Đánh giá từ người chơi (${reviews.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = BadmiTextPrimary)
+                            TextButton(onClick = { showReviewDialog = true }) {
+                                Text("+ Viết đánh giá", color = BadmiPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+
+                        if (reviews.isEmpty()) {
+                            BadmiCard {
+                                Text(
+                                    text = "Chưa có nhận xét nào. Hãy là người đầu tiên đánh giá sân này!",
+                                    fontSize = 12.sp,
+                                    color = BadmiTextSecondary
+                                )
+                            }
+                        } else {
+                            reviews.forEach { review ->
+                                BadmiCard {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(review.authorName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.Star, contentDescription = null, tint = BadmiStar, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text("${review.rating}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(review.comment, fontSize = 12.sp, color = BadmiTextSecondary)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(review.createdAt, fontSize = 10.sp, color = BadmiTextMuted)
+                                }
+                            }
                         }
                     }
                 }
@@ -877,5 +1661,40 @@ fun CourtDetailScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CourtServiceShowcaseRow(service: CourtServiceItem) {
+    BadmiCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BadmiResImage(
+                resName = service.imageRes,
+                contentDescription = service.name,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                BadmiBadge(
+                    text = service.category,
+                    containerColor = if (service.category == "Cho thuê") BadmiPrimaryLight else BadmiOrangeLight,
+                    contentColor = if (service.category == "Cho thuê") BadmiPrimary else BadmiOrange
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(service.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiTextPrimary)
+                if (service.subtitle.isNotBlank()) {
+                    Text(service.subtitle, fontSize = 11.sp, color = BadmiTextSecondary)
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(formatCurrency(service.price), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = BadmiPrimary)
+                Text("/ ${service.unit}", fontSize = 10.sp, color = BadmiTextMuted)
+            }
+        }
     }
 }

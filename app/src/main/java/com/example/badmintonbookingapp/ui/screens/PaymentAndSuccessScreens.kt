@@ -29,35 +29,45 @@ import com.example.badmintonbookingapp.data.BadmiData
 import com.example.badmintonbookingapp.model.PaymentPurpose
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
+import com.example.badmintonbookingapp.util.BadmiShareAndNotifyHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun PaymentMethodScreen(
     totalAmount: Int,
-    purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
+    initialPurpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
     onBackClick: () -> Unit,
-    onProceedToQr: (methodLabel: String) -> Unit,
+    onProceedToQr: (payAmount: Int, purpose: PaymentPurpose, methodLabel: String) -> Unit,
     onCashBookingConfirmed: (bookingId: String) -> Unit = {},
-    onCodOrderConfirmed: (orderId: String) -> Unit = {}
 ) {
     var selectedMethodKey by remember { mutableStateOf("qr_bank") }
+    var selectedPurpose by remember { mutableStateOf(initialPurpose) }
     var isProcessing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val draft = BadmiData.currentBookingDraft
+    val court = BadmiData.getCourtById(draft.courtId) ?: BadmiData.sampleCourts.firstOrNull()
+
+    val deposit30Amount = if (totalAmount <= 0) 0 else ((totalAmount * 30) / 100).coerceAtLeast(10000)
+    val payableAmount = when {
+        selectedMethodKey == "cash" -> totalAmount
+        selectedPurpose == PaymentPurpose.DEPOSIT_30 -> deposit30Amount
+        else -> totalAmount
+    }
+
     val methodLabels = mapOf(
         "qr_bank" to "Chuyển khoản VietQR 24/7",
         "momo" to "Ví điện tử MoMo",
         "vnpay" to "Cổng thanh toán VNPay",
-        "cash" to "Thanh toán tại quầy lễ tân sân",
-        "cod" to "Thanh toán khi nhận hàng (COD)"
+        "cash" to "Thanh toán tại quầy lễ tân sân"
     )
 
     Scaffold(
         topBar = {
             BadmiTopBar(
                 title = "Phương thức thanh toán",
-                subtitle = if (purpose == PaymentPurpose.SHOP_ORDER) "Thanh toán đơn hàng BadmiStore" else "Thanh toán an toàn & bảo mật",
+                subtitle = court?.let { "Thanh toán về chủ sân: ${it.name}" } ?: "An toàn & minh bạch",
                 onBackClick = onBackClick
             )
         },
@@ -67,19 +77,32 @@ fun PaymentMethodScreen(
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.navigationBarsPadding().padding(20.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column {
+                            Text(
+                                text = when {
+                                    selectedMethodKey == "cash" -> "Thu tại quầy khi nhận sân"
+                                    selectedPurpose == PaymentPurpose.DEPOSIT_30 -> "Đặt cọc 30% giữ chỗ ngay"
+                                    else -> "Thanh toán đủ 100%"
+                                },
+                                fontSize = 13.sp,
+                                color = BadmiTextSecondary
+                            )
+                            if (selectedMethodKey != "cash" && selectedPurpose == PaymentPurpose.DEPOSIT_30) {
+                                Text(
+                                    text = "Còn lại ${formatCurrency((totalAmount - deposit30Amount).coerceAtLeast(0))} trả tại sân",
+                                    fontSize = 11.sp,
+                                    color = BadmiOrange
+                                )
+                            }
+                        }
                         Text(
-                            text = "Số tiền thanh toán",
-                            fontSize = 14.sp,
-                            color = BadmiTextSecondary
-                        )
-                        Text(
-                            text = formatCurrency(totalAmount),
+                            text = formatCurrency(payableAmount),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = BadmiPrimary
@@ -88,40 +111,30 @@ fun PaymentMethodScreen(
                     Spacer(modifier = Modifier.height(14.dp))
                     BadmiButton(
                         text = when {
-                            isProcessing -> "Đang giữ khung giờ..."
-                            selectedMethodKey == "cash" && purpose == PaymentPurpose.COURT_BOOKING -> "Xác nhận giữ sân ngay →"
-                            selectedMethodKey == "cod" && purpose == PaymentPurpose.SHOP_ORDER -> "Xác nhận đặt hàng COD →"
+                            isProcessing -> "Đang khóa khung giờ..."
+                            selectedMethodKey == "cash" -> "Xác nhận giữ sân ngay →"
+                            selectedPurpose == PaymentPurpose.DEPOSIT_30 -> "Quét QR đặt cọc 30% →"
                             else -> "Tiến hành thanh toán QR →"
                         },
                         enabled = !isProcessing,
                         onClick = {
                             val label = methodLabels[selectedMethodKey] ?: "Chuyển khoản VietQR 24/7"
-                            when {
-                                selectedMethodKey == "cash" && purpose == PaymentPurpose.COURT_BOOKING -> {
-                                    isProcessing = true
-                                    scope.launch {
-                                        BadmiData.confirmDraftBookingAtomic(label)
-                                            .onSuccess { created ->
-                                                isProcessing = false
-                                                onCashBookingConfirmed(created.id)
-                                            }
-                                            .onFailure { err ->
-                                                isProcessing = false
-                                                Toast.makeText(context, err.message ?: "Khung giờ đã có người đặt!", Toast.LENGTH_LONG).show()
-                                            }
-                                    }
+                            if (selectedMethodKey == "cash") {
+                                isProcessing = true
+                                scope.launch {
+                                    BadmiData.confirmDraftBookingAtomic(label, PaymentPurpose.COURT_BOOKING)
+                                        .onSuccess { created ->
+                                            isProcessing = false
+                                            BadmiShareAndNotifyHelper.showBookingConfirmationNotification(context, created)
+                                            onCashBookingConfirmed(created.id)
+                                        }
+                                        .onFailure { err ->
+                                            isProcessing = false
+                                            Toast.makeText(context, err.message ?: "Khung giờ đã có người đặt!", Toast.LENGTH_LONG).show()
+                                        }
                                 }
-                                selectedMethodKey == "cod" && purpose == PaymentPurpose.SHOP_ORDER -> {
-                                    val subtotal = BadmiData.getCartTotal()
-                                    val bestVoucher = BadmiData.getSelectedVoucher()?.takeIf { it.isValidFor(subtotal, "SHOP") }
-                                    val order = BadmiData.placeOrder(
-                                        paymentMethod = label,
-                                        discountAmount = bestVoucher?.discountAmount ?: 0,
-                                        voucherCode = bestVoucher?.code
-                                    )
-                                    onCodOrderConfirmed(order.id)
-                                }
-                                else -> onProceedToQr(label)
+                            } else {
+                                onProceedToQr(payableAmount, selectedPurpose, label)
                             }
                         }
                     )
@@ -138,8 +151,32 @@ fun PaymentMethodScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (selectedMethodKey != "cash") {
+                BadmiCard {
+                    Text(
+                        text = "Chọn mức thanh toán trực tuyến",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BadmiTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BadmiChip(
+                            text = "Thanh toán 100% (${formatCurrency(totalAmount)})",
+                            isSelected = selectedPurpose == PaymentPurpose.COURT_BOOKING,
+                            onClick = { selectedPurpose = PaymentPurpose.COURT_BOOKING }
+                        )
+                        BadmiChip(
+                            text = "Cọc 30% (${formatCurrency(deposit30Amount)})",
+                            isSelected = selectedPurpose == PaymentPurpose.DEPOSIT_30,
+                            onClick = { selectedPurpose = PaymentPurpose.DEPOSIT_30 }
+                        )
+                    }
+                }
+            }
+
             Text(
-                text = "Thanh toán điện tử (Khuyên dùng)",
+                text = "Thanh toán điện tử về Chủ sân (Khuyên dùng)",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
@@ -147,7 +184,11 @@ fun PaymentMethodScreen(
 
             PaymentOptionCard(
                 title = "Chuyển khoản VietQR 24/7",
-                subtitle = "Mã VietQR chuẩn EMVCo Napas quét bằng mọi app Ngân hàng",
+                subtitle = if (court != null) {
+                    "Quét QR nhận tiền trực tiếp tại ${court.bankName} (${court.bankOwner})"
+                } else {
+                    "Mã VietQR chuẩn EMVCo Napas quét bằng mọi app Ngân hàng"
+                },
                 icon = Icons.Default.QrCodeScanner,
                 iconTint = BadmiPrimary,
                 isSelected = selectedMethodKey == "qr_bank",
@@ -172,33 +213,22 @@ fun PaymentMethodScreen(
                 onClick = { selectedMethodKey = "vnpay" }
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Thanh toán trực tiếp",
+                text = "Thanh toán trực tiếp tại sân",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
 
-            if (purpose == PaymentPurpose.COURT_BOOKING) {
-                PaymentOptionCard(
-                    title = "Thanh toán tại quầy lễ tân sân",
-                    subtitle = "Giữ chỗ tối đa 30 phút trước giờ bắt đầu (Chờ thu tại sân)",
-                    icon = Icons.Default.Storefront,
-                    iconTint = BadmiOrange,
-                    isSelected = selectedMethodKey == "cash",
-                    onClick = { selectedMethodKey = "cash" }
-                )
-            } else {
-                PaymentOptionCard(
-                    title = "Thanh toán khi nhận hàng (COD)",
-                    subtitle = "Kiểm tra dụng cụ thể thao rồi thanh toán cho shipper",
-                    icon = Icons.Default.LocalShipping,
-                    iconTint = BadmiOrange,
-                    isSelected = selectedMethodKey == "cod",
-                    onClick = { selectedMethodKey = "cod" }
-                )
-            }
+            PaymentOptionCard(
+                title = "Thanh toán tại quầy lễ tân sân",
+                subtitle = "Giữ chỗ trước, thanh toán tiền mặt/QR khi tới check-in tại sân",
+                icon = Icons.Default.Storefront,
+                iconTint = BadmiOrange,
+                isSelected = selectedMethodKey == "cash",
+                onClick = { selectedMethodKey = "cash" }
+            )
         }
     }
 }
@@ -278,23 +308,30 @@ fun PaymentQrScreen(
     methodLabel: String = "Chuyển khoản VietQR 24/7",
     purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
     onBackClick: () -> Unit,
-    onBookingConfirmed: (bookingId: String) -> Unit,
-    onOrderConfirmed: (orderId: String) -> Unit = {}
+    onBookingConfirmed: (bookingId: String) -> Unit
 ) {
-    var secondsLeft by remember { mutableIntStateOf(15 * 60 - 1) }
+    var secondsLeft by remember { mutableIntStateOf(5 * 60 - 1) }
     var isSubmitting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val user = BadmiData.sampleUser
+    val draft = BadmiData.currentBookingDraft
+    val court = BadmiData.getCourtById(draft.courtId) ?: BadmiData.sampleCourts.firstOrNull()
+
+    val bankBin = court?.bankBin ?: "970422"
+    val bankName = court?.bankName ?: "MBBank"
+    val bankAcc = court?.bankAccount ?: "1908190228"
+    val bankOwner = court?.bankOwner ?: "BADMISPOT PARTNER"
+
     val refCode = remember(amount, purpose) {
-        val prefix = if (purpose == PaymentPurpose.SHOP_ORDER) "ORD" else "BMSP"
+        val prefix = if (purpose == PaymentPurpose.DEPOSIT_30) "COC30" else "BMSP"
         "$prefix${(1000..9999).random()}"
     }
-    val vietQrPayload = remember(amount, refCode) {
+    val vietQrPayload = remember(amount, refCode, bankBin, bankAcc) {
         BadmiQrEncoder.buildVietQrPayload(
-            bankBin = "970422",
-            accountNumber = "1908190228",
+            bankBin = bankBin,
+            accountNumber = bankAcc,
             amount = amount,
             description = refCode
         )
@@ -314,8 +351,8 @@ fun PaymentQrScreen(
     Scaffold(
         topBar = {
             BadmiTopBar(
-                title = "Thanh toán QR",
-                subtitle = methodLabel,
+                title = if (purpose == PaymentPurpose.DEPOSIT_30) "Quét QR Đặt cọc 30%" else "Thanh toán QR Chủ sân",
+                subtitle = "${court?.name ?: methodLabel}",
                 onBackClick = onBackClick
             )
         },
@@ -325,33 +362,23 @@ fun PaymentQrScreen(
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.navigationBarsPadding().padding(20.dp)) {
                     BadmiButton(
-                        text = if (isSubmitting) "Đang xác nhận giao dịch..." else "Tôi đã chuyển khoản thành công",
+                        text = if (isSubmitting) "Đang khóa sân & thông báo chủ sân..." else "Tôi đã chuyển khoản thành công",
                         enabled = secondsLeft > 0 && !isSubmitting,
                         onClick = {
-                            if (purpose == PaymentPurpose.SHOP_ORDER) {
-                                val subtotal = BadmiData.getCartTotal()
-                                val bestVoucher = BadmiData.getSelectedVoucher()?.takeIf { it.isValidFor(subtotal, "SHOP") }
-                                val order = BadmiData.placeOrder(
-                                    paymentMethod = methodLabel,
-                                    discountAmount = bestVoucher?.discountAmount ?: 0,
-                                    voucherCode = bestVoucher?.code
-                                )
-                                onOrderConfirmed(order.id)
-                            } else {
-                                isSubmitting = true
-                                scope.launch {
-                                    BadmiData.confirmDraftBookingAtomic(methodLabel)
-                                        .onSuccess { booking ->
-                                            isSubmitting = false
-                                            onBookingConfirmed(booking.id)
-                                        }
-                                        .onFailure { err ->
-                                            isSubmitting = false
-                                            Toast.makeText(context, err.message ?: "Khung giờ vừa có người đặt!", Toast.LENGTH_LONG).show()
-                                        }
-                                }
+                            isSubmitting = true
+                            scope.launch {
+                                BadmiData.confirmDraftBookingAtomic(methodLabel, purpose)
+                                    .onSuccess { booking ->
+                                        isSubmitting = false
+                                        BadmiShareAndNotifyHelper.showBookingConfirmationNotification(context, booking)
+                                        onBookingConfirmed(booking.id)
+                                    }
+                                    .onFailure { err ->
+                                        isSubmitting = false
+                                        Toast.makeText(context, err.message ?: "Khung giờ vừa có người đặt!", Toast.LENGTH_LONG).show()
+                                    }
                             }
                         }
                     )
@@ -389,7 +416,7 @@ fun PaymentQrScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Giữ chỗ & mã QR hết hạn sau: $timerText",
+                        text = "Giữ chỗ tạm thời hết hạn sau: $timerText",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = BadmiOrange
@@ -399,15 +426,17 @@ fun PaymentQrScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            BadmiCard(modifier = Modifier.fillMaxWidth(0.94f)) {
+            BadmiCard(modifier = Modifier.fillMaxWidth(0.95f)) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    BadmiBadge(text = "VIETQR NAPAS 24/7 • CRC-16")
+                    BadmiBadge(
+                        text = if (purpose == PaymentPurpose.DEPOSIT_30) "ĐẶT CỌC GIỮ SÂN 30% • VIETQR" else "VIETQR NAPAS 24/7 • CRC-16"
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Số tiền thanh toán",
+                        text = if (purpose == PaymentPurpose.DEPOSIT_30) "Số tiền cọc chuyển ngay" else "Số tiền thanh toán 100%",
                         fontSize = 13.sp,
                         color = BadmiTextSecondary
                     )
@@ -428,7 +457,7 @@ fun PaymentQrScreen(
 
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Kênh thanh toán: $methodLabel",
+                        text = "Ngân hàng chủ sân: $bankName",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = BadmiTextPrimary
@@ -436,12 +465,12 @@ fun PaymentQrScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable {
-                            clipboard.setText(AnnotatedString("1908190228"))
-                            Toast.makeText(context, "Đã sao chép STK: 1908190228", Toast.LENGTH_SHORT).show()
+                            clipboard.setText(AnnotatedString(bankAcc))
+                            Toast.makeText(context, "Đã sao chép STK: $bankAcc", Toast.LENGTH_SHORT).show()
                         }
                     ) {
                         Text(
-                            text = "STK MBBank: 1908 190 228",
+                            text = "STK: $bankAcc",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BadmiPrimary
@@ -455,7 +484,7 @@ fun PaymentQrScreen(
                         )
                     }
                     Text(
-                        text = "Tên chủ TK: BADMISPOT JSC",
+                        text = "Chủ TK: $bankOwner",
                         fontSize = 12.sp,
                         color = BadmiTextSecondary
                     )
@@ -486,7 +515,7 @@ fun PaymentQrScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "Quét mã VietQR trên ứng dụng Ngân hàng hoặc MoMo để chuyển đúng số tiền. Sau khi chuyển xong, bấm xác nhận bên dưới để giữ sân và gửi thông báo đến chủ sân.",
+                text = "Quét mã VietQR bằng mọi app Ngân hàng/MoMo để chuyển khoản về chủ sân. Sau khi chuyển xong, bấm xác nhận để khóa khung giờ trên hệ thống.",
                 fontSize = 12.sp,
                 color = BadmiTextMuted,
                 textAlign = TextAlign.Center,
@@ -500,6 +529,7 @@ fun PaymentQrScreen(
 fun BookingSuccessScreen(
     bookingId: String = "",
     onViewBookingDetail: (String) -> Unit,
+    onRecruitMatch: (String) -> Unit = {},
     onBackToHome: () -> Unit
 ) {
     val booking = BadmiData.getBookingById(bookingId) ?: BadmiData.sampleBookings.firstOrNull()
@@ -511,7 +541,7 @@ fun BookingSuccessScreen(
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.navigationBarsPadding().padding(20.dp)) {
                     BadmiButton(
                         text = "Xem chi tiết vé QR →",
                         onClick = {
@@ -519,11 +549,20 @@ fun BookingSuccessScreen(
                             else onBackToHome()
                         }
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    BadmiOutlinedButton(
-                        text = "Về trang chủ",
-                        onClick = onBackToHome
-                    )
+                    if (booking != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        BadmiOutlinedButton(
+                            text = "Tuyển thêm bạn ghép kèo sân này",
+                            onClick = { onRecruitMatch(booking.id) }
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onBackToHome,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Về trang chủ", color = BadmiTextSecondary)
+                    }
                 }
             }
         }
@@ -537,11 +576,11 @@ fun BookingSuccessScreen(
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Box(
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(76.dp)
                     .background(BadmiPrimaryLight, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -549,27 +588,27 @@ fun BookingSuccessScreen(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = "Thành công",
                     tint = BadmiPrimary,
-                    modifier = Modifier.size(54.dp)
+                    modifier = Modifier.size(52.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "Đặt sân thành công!",
+                text = "Giữ sân thành công!",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Khung giờ đã được khóa riêng cho bạn và đồng bộ lên hệ thống BadmiSpot",
+                text = "Khung giờ đã được khóa đồng bộ tới Cổng Chủ sân Đối tác",
                 fontSize = 13.sp,
                 color = BadmiTextSecondary,
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             if (booking != null) {
                 BadmiCard(modifier = Modifier.fillMaxWidth()) {
@@ -605,21 +644,29 @@ fun BookingSuccessScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = "${booking.date} • ${formatCurrency(booking.totalPrice)}",
+                            text = "${booking.date} • Tổng ${formatCurrency(booking.totalPrice)}",
                             fontSize = 12.sp,
                             color = BadmiPrimary,
                             fontWeight = FontWeight.SemiBold
                         )
+                        if (booking.remainingAtCounter > 0) {
+                            Text(
+                                text = "Đã cọc ${formatCurrency(booking.paidAmount)} • Còn trả tại quầy ${formatCurrency(booking.remainingAtCounter)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BadmiOrange
+                            )
+                        }
                         if (booking.extrasSummary.isNotBlank()) {
                             Text(
-                                text = "Dịch vụ kèm: ${booking.extrasSummary}",
+                                text = "Đồ chuẩn bị tại quầy: ${booking.extrasSummary}",
                                 fontSize = 11.sp,
                                 color = BadmiTextSecondary,
                                 textAlign = TextAlign.Center
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
                         BadmiQrCodeView(
                             payload = booking.qrCode,
@@ -628,105 +675,11 @@ fun BookingSuccessScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Đưa mã ${booking.qrCode} cho lễ tân sân để quét check-in",
+                            text = "Đưa mã ${booking.qrCode} cho lễ tân sân quét check-in",
                             fontSize = 11.sp,
                             color = BadmiTextSecondary
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun OrderSuccessScreen(
-    orderId: String,
-    onViewOrders: () -> Unit,
-    onBackToHome: () -> Unit
-) {
-    val order = BadmiData.getOrderById(orderId) ?: BadmiData.sampleOrders.firstOrNull()
-
-    Scaffold(
-        bottomBar = {
-            Surface(
-                color = BadmiSurface,
-                shadowElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    BadmiButton(
-                        text = "Xem đơn hàng của tôi →",
-                        onClick = onViewOrders
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    BadmiOutlinedButton(
-                        text = "Về trang chủ",
-                        onClick = onBackToHome
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(BadmiBackground)
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Spacer(modifier = Modifier.height(24.dp))
-            Box(
-                modifier = Modifier
-                    .size(80.dp)
-                    .background(BadmiPrimaryLight, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.LocalShipping,
-                    contentDescription = null,
-                    tint = BadmiPrimary,
-                    modifier = Modifier.size(46.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-            Text(
-                text = "Đặt hàng thành công!",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = BadmiTextPrimary
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Đơn hàng BadmiStore của bạn đang được đóng gói",
-                fontSize = 13.sp,
-                color = BadmiTextSecondary
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-            if (order != null) {
-                BadmiCard(modifier = Modifier.fillMaxWidth()) {
-                    BadmiBadge(text = "MÃ ĐƠN HÀNG: ${order.orderCode}")
-                    Spacer(modifier = Modifier.height(10.dp))
-                    InfoRow(label = "Sản phẩm", value = order.itemsSummary)
-                    InfoRow(label = "Người nhận", value = "${order.receiverName} (${order.receiverPhone})")
-                    InfoRow(label = "Địa chỉ giao", value = order.shippingAddress)
-                    InfoRow(label = "Thanh toán", value = order.paymentMethod)
-                    if (order.discountAmount > 0) {
-                        InfoRow(
-                            label = "Giảm giá (${order.voucherCode ?: "Voucher"})",
-                            value = "-${formatCurrency(order.discountAmount)}",
-                            valueColor = BadmiPrimary
-                        )
-                    }
-                    InfoRow(
-                        label = "Tổng cộng",
-                        value = formatCurrency(order.totalPrice),
-                        isBold = true,
-                        valueColor = BadmiPrimary
-                    )
                 }
             }
         }

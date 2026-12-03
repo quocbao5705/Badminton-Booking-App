@@ -29,7 +29,7 @@ fun EmptyScheduleScreen(onActionClick: () -> Unit) {
     EmptyStateTemplate(
         icon = Icons.Outlined.CalendarMonth,
         title = "Chưa có lịch hẹn ra sân",
-        description = "Bạn chưa đặt khung giờ nào sắp tới. Hãy chọn sân gần bạn và đặt ngay nhé!",
+        description = "Bạn chưa đặt khung giờ nào sắp tới. Hãy chọn sân đối tác gần bạn và đặt ngay nhé!",
         buttonText = "Tìm và đặt sân ngay",
         onButtonClick = onActionClick
     )
@@ -47,17 +47,6 @@ fun EmptyMatchesScreen(onActionClick: () -> Unit) {
 }
 
 @Composable
-fun EmptyCartScreen(onActionClick: () -> Unit) {
-    EmptyStateTemplate(
-        icon = Icons.Outlined.RemoveShoppingCart,
-        title = "Giỏ hàng đang trống",
-        description = "Bạn chưa chọn sản phẩm hoặc dụng cụ cầu lông nào vào giỏ.",
-        buttonText = "Khám phá cửa hàng",
-        onButtonClick = onActionClick
-    )
-}
-
-@Composable
 fun NoInternetScreen(onRetry: () -> Unit) {
     val isOnline by rememberIsNetworkAvailable()
 
@@ -65,13 +54,53 @@ fun NoInternetScreen(onRetry: () -> Unit) {
         icon = if (isOnline) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
         title = if (isOnline) "Đã khôi phục kết nối mạng!" else "Thiết bị đang ngoại tuyến",
         description = if (isOnline) {
-            "Trạng thái ConnectivityManager: Đã trực tuyến (Online). Bạn có thể tiếp tục sử dụng đầy đủ tính năng."
+            "Trạng thái ConnectivityManager: Đã trực tuyến (Online). Dữ liệu giờ sân & ghép kèo đồng bộ trực tiếp qua Firebase."
         } else {
-            "Trạng thái ConnectivityManager: Không có Internet. Nhờ kiến trúc Offline-First SQLite, bạn vẫn có thể đặt sân và xem vé bình thường!"
+            "Trạng thái ConnectivityManager: Không có Internet. Nhờ kiến trúc Offline-First SQLite, bạn vẫn xem lịch đặt & vé QR bình thường!"
         },
         buttonText = if (isOnline) "Quay lại Trang chủ" else "Tiếp tục ở chế độ Offline",
         onButtonClick = onRetry
     )
+}
+
+@Composable
+fun EmptyStateView(title: String, subtitle: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(70.dp)
+                .background(BadmiPrimaryLight, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.EventBusy,
+                contentDescription = null,
+                tint = BadmiPrimary,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = BadmiTextPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = subtitle,
+            fontSize = 13.sp,
+            color = BadmiTextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
 }
 
 @Composable
@@ -180,7 +209,7 @@ fun BadmiDesignSystemShowcaseScreen(
                             color = BadmiTextAccent
                         )
                         Text(
-                            text = "Tông màu ngọc bích & cấu trúc Figma tiêu chuẩn",
+                            text = "Tông màu ngọc bích • Kết nối Chủ sân & Người chơi",
                             fontSize = 12.sp,
                             color = BadmiTextSecondary
                         )
@@ -208,7 +237,7 @@ fun BadmiDesignSystemShowcaseScreen(
                 BadmiBadge(text = "Sắp tới")
                 BadmiBadge(text = "Đã hoàn thành", containerColor = BadmiMintSoft, contentColor = BadmiTextAccent)
                 BadmiBadge(text = "Đã hủy", containerColor = BadmiDangerLight, contentColor = BadmiDanger)
-                BadmiBadge(text = "4.9 ★", containerColor = BadmiOrangeLight, contentColor = BadmiOrange)
+                BadmiBadge(text = "4.9 điểm", containerColor = BadmiOrangeLight, contentColor = BadmiOrange)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
