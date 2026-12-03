@@ -1,22 +1,27 @@
 package com.example.badmintonbookingapp.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -47,9 +52,19 @@ fun PaymentMethodScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val draft = BadmiData.currentBookingDraft
-    val court = BadmiData.getCourtById(draft.courtId) ?: BadmiData.sampleCourts.firstOrNull()
+    val court = BadmiData.getCourtById(draft.courtId)
+    if (court == null || draft.selectedSlots.isEmpty()) {
+        Scaffold(
+            topBar = { BadmiTopBar(title = "Phương thức thanh toán", onBackClick = onBackClick) }
+        ) { pad ->
+            Box(modifier = Modifier.fillMaxSize().padding(pad)) {
+                EmptyStateView("Bản nháp đặt sân trống", "Vui lòng chọn lại sân và khung giờ trước khi thanh toán.")
+            }
+        }
+        return
+    }
 
-    val deposit30Amount = if (totalAmount <= 0) 0 else ((totalAmount * 30) / 100).coerceAtLeast(10000)
+    val deposit30Amount = if (totalAmount <= 0) 0 else ((totalAmount * 30) / 100).coerceAtLeast(10000).coerceAtMost(totalAmount)
     val payableAmount = when {
         selectedMethodKey == "cash" -> totalAmount
         selectedPurpose == PaymentPurpose.DEPOSIT_30 -> deposit30Amount
@@ -160,7 +175,12 @@ fun PaymentMethodScreen(
                         color = BadmiTextPrimary
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         BadmiChip(
                             text = "Thanh toán 100% (${formatCurrency(totalAmount)})",
                             isSelected = selectedPurpose == PaymentPurpose.COURT_BOOKING,
@@ -242,18 +262,39 @@ fun PaymentOptionCard(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed, 0.98f)
+    val elev by animateDpAsState(
+        targetValue = when {
+            isPressed -> 1.dp
+            isSelected -> 5.dp
+            else -> 2.dp
+        },
+        label = "payCardElev"
+    )
+    val shape = RoundedCornerShape(16.dp)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() }
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .shadow(
+                elevation = elev,
+                shape = shape,
+                ambientColor = if (isSelected) BadmiPrimary.copy(alpha = 0.25f) else BadmiTextPrimary.copy(alpha = 0.08f)
+            )
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = BadmiPrimary),
+                onClick = onClick
+            )
             .border(
                 width = if (isSelected) 1.8.dp else 1.dp,
                 color = if (isSelected) BadmiPrimary else BadmiBorder,
-                shape = RoundedCornerShape(16.dp)
+                shape = shape
             ),
-        color = if (isSelected) BadmiPrimaryLight.copy(alpha = 0.3f) else BadmiSurface,
-        shape = RoundedCornerShape(16.dp)
+        color = if (isSelected) BadmiPrimaryLight.copy(alpha = 0.35f) else BadmiSurface,
+        shape = shape
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -317,12 +358,22 @@ fun PaymentQrScreen(
     val context = LocalContext.current
     val user = BadmiData.sampleUser
     val draft = BadmiData.currentBookingDraft
-    val court = BadmiData.getCourtById(draft.courtId) ?: BadmiData.sampleCourts.firstOrNull()
+    val court = BadmiData.getCourtById(draft.courtId)
+    if (court == null || draft.selectedSlots.isEmpty()) {
+        Scaffold(
+            topBar = { BadmiTopBar(title = "Thanh toán QR Chủ sân", onBackClick = onBackClick) }
+        ) { pad ->
+            Box(modifier = Modifier.fillMaxSize().padding(pad)) {
+                EmptyStateView("Bản nháp đặt sân trống", "Vui lòng chọn lại sân và khung giờ trước khi thanh toán.")
+            }
+        }
+        return
+    }
 
-    val bankBin = court?.bankBin ?: "970422"
-    val bankName = court?.bankName ?: "MBBank"
-    val bankAcc = court?.bankAccount ?: "1908190228"
-    val bankOwner = court?.bankOwner ?: "BADMISPOT PARTNER"
+    val bankBin = court.bankBin
+    val bankName = court.bankName
+    val bankAcc = court.bankAccount
+    val bankOwner = court.bankOwner
 
     val refCode = remember(amount, purpose) {
         val prefix = if (purpose == PaymentPurpose.DEPOSIT_30) "COC30" else "BMSP"
@@ -337,8 +388,8 @@ fun PaymentQrScreen(
         )
     }
 
-    LaunchedEffect(Unit) {
-        while (secondsLeft > 0) {
+    LaunchedEffect(secondsLeft) {
+        if (secondsLeft > 0) {
             delay(1000L)
             secondsLeft--
         }
@@ -363,25 +414,33 @@ fun PaymentQrScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.navigationBarsPadding().padding(20.dp)) {
-                    BadmiButton(
-                        text = if (isSubmitting) "Đang khóa sân & thông báo chủ sân..." else "Tôi đã chuyển khoản thành công",
-                        enabled = secondsLeft > 0 && !isSubmitting,
-                        onClick = {
-                            isSubmitting = true
-                            scope.launch {
-                                BadmiData.confirmDraftBookingAtomic(methodLabel, purpose)
-                                    .onSuccess { booking ->
-                                        isSubmitting = false
-                                        BadmiShareAndNotifyHelper.showBookingConfirmationNotification(context, booking)
-                                        onBookingConfirmed(booking.id)
-                                    }
-                                    .onFailure { err ->
-                                        isSubmitting = false
-                                        Toast.makeText(context, err.message ?: "Khung giờ vừa có người đặt!", Toast.LENGTH_LONG).show()
-                                    }
+                    if (secondsLeft == 0) {
+                        BadmiButton(
+                            text = "Làm mới mã QR thanh toán",
+                            leadingIcon = Icons.Default.Refresh,
+                            onClick = { secondsLeft = 5 * 60 - 1 }
+                        )
+                    } else {
+                        BadmiButton(
+                            text = if (isSubmitting) "Đang khóa sân & thông báo chủ sân..." else "Tôi đã chuyển khoản thành công",
+                            enabled = !isSubmitting,
+                            onClick = {
+                                isSubmitting = true
+                                scope.launch {
+                                    BadmiData.confirmDraftBookingAtomic(methodLabel, purpose)
+                                        .onSuccess { booking ->
+                                            isSubmitting = false
+                                            BadmiShareAndNotifyHelper.showBookingConfirmationNotification(context, booking)
+                                            onBookingConfirmed(booking.id)
+                                        }
+                                        .onFailure { err ->
+                                            isSubmitting = false
+                                            Toast.makeText(context, err.message ?: "Khung giờ vừa có người đặt!", Toast.LENGTH_LONG).show()
+                                        }
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     BadmiOutlinedButton(
                         text = "Hủy giao dịch",
@@ -462,54 +521,34 @@ fun PaymentQrScreen(
                         fontWeight = FontWeight.Bold,
                         color = BadmiTextPrimary
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    BadmiCompactOutlinedButton(
+                        text = "Sao chép STK: $bankAcc",
+                        leadingIcon = Icons.Default.ContentCopy,
+                        borderColor = BadmiPrimary.copy(alpha = 0.35f),
+                        contentColor = BadmiPrimaryText,
+                        onClick = {
                             clipboard.setText(AnnotatedString(bankAcc))
                             Toast.makeText(context, "Đã sao chép STK: $bankAcc", Toast.LENGTH_SHORT).show()
                         }
-                    ) {
-                        Text(
-                            text = "STK: $bankAcc",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BadmiPrimary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Sao chép",
-                            tint = BadmiPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Chủ TK: $bankOwner",
                         fontSize = 12.sp,
                         color = BadmiTextSecondary
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    BadmiCompactOutlinedButton(
+                        text = "Copy ND: $refCode ${user.name.uppercase()}",
+                        leadingIcon = Icons.Default.ContentCopy,
+                        borderColor = BadmiBorder,
+                        contentColor = BadmiTextPrimary,
+                        onClick = {
                             clipboard.setText(AnnotatedString("$refCode ${user.name.uppercase()}"))
                             Toast.makeText(context, "Đã sao chép nội dung CK!", Toast.LENGTH_SHORT).show()
                         }
-                    ) {
-                        Text(
-                            text = "Nội dung CK: $refCode ${user.name.uppercase()}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = BadmiTextPrimary
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Sao chép nội dung",
-                            tint = BadmiPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                    )
                 }
             }
 
@@ -556,13 +595,14 @@ fun BookingSuccessScreen(
                             onClick = { onRecruitMatch(booking.id) }
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
+                    Spacer(modifier = Modifier.height(10.dp))
+                    BadmiCompactOutlinedButton(
+                        text = "Về trang chủ",
                         onClick = onBackToHome,
+                        borderColor = BadmiBorder,
+                        contentColor = BadmiTextSecondary,
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Về trang chủ", color = BadmiTextSecondary)
-                    }
+                    )
                 }
             }
         }

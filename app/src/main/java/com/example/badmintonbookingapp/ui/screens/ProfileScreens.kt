@@ -56,9 +56,10 @@ fun ProfileScreen(
     val user = BadmiData.sampleUser
     val partnerManager = BadmiData.activePartnerManager
     val isPartnerOn = partnerManager != null
-    val favCount = BadmiData.sampleCourts.count { it.isFavorite }
-    val voucherCount = BadmiData.sampleVouchers.count { it.remainingUses > 0 }
-    val unreadNotif = BadmiData.getUnreadNotificationCount()
+    val isLoggedIn = BadmiData.isLoggedIn
+    val favCount = if (isLoggedIn) BadmiData.sampleCourts.count { it.isFavorite } else 0
+    val voucherCount = if (isLoggedIn) BadmiData.sampleVouchers.count { it.remainingUses > 0 } else 0
+    val unreadNotif = if (isLoggedIn) BadmiData.getUnreadNotificationCount() else 0
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showPartnerAuthDialog by remember { mutableStateOf(false) }
@@ -68,19 +69,23 @@ fun ProfileScreen(
             .fillMaxSize()
             .background(BadmiBackground)
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 90.dp)
+            .padding(bottom = 24.dp)
     ) {
         BadmiTopBar(
             title = "Hồ sơ người chơi",
             showBack = false,
             actions = {
-                IconButton(onClick = onNavigateToSettings) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Cài đặt",
-                        tint = BadmiTextPrimary
-                    )
-                }
+                BadmiTactileIconButton(
+                    icon = Icons.Outlined.Settings,
+                    contentDescription = "Cài đặt",
+                    onClick = onNavigateToSettings,
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                    containerColor = BadmiSurface,
+                    contentColor = BadmiTextPrimary,
+                    borderColor = BadmiBorder,
+                    modifier = Modifier.padding(end = 10.dp)
+                )
             }
         )
 
@@ -103,18 +108,17 @@ fun ProfileScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Đăng nhập để lưu lịch đặt sân, tạo kèo ghép trận và đồng bộ chỉ số kỹ năng.",
+                        text = "Đăng nhập để lưu lịch đặt sân, tạo kèo ghép trận, nhận ưu đãi và đồng bộ chỉ số kỹ năng.",
                         fontSize = 12.sp,
                         color = BadmiTextSecondary
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     BadmiButton(
                         text = "Đăng nhập / Tạo tài khoản",
                         onClick = onNavigateToLogin
                     )
                 }
-                Spacer(modifier = Modifier.height(14.dp))
-            }
+            } else {
 
             BadmiUserAvatar(
                 name = user.name,
@@ -191,7 +195,8 @@ fun ProfileScreen(
                             }
                         },
                         confirmButton = {
-                            Button(
+                            BadmiCompactButton(
+                                text = "Xác nhận",
                                 onClick = {
                                     scope.launch {
                                         BadmiData.verifyEmailOtp(otpInput)
@@ -202,10 +207,8 @@ fun ProfileScreen(
                                             .onFailure { otpErr = it.message }
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                            ) {
-                                Text("Xác nhận")
-                            }
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                            )
                         },
                         dismissButton = {
                             TextButton(onClick = { showOtpVerifyDialog = false }) { Text("Đóng") }
@@ -228,6 +231,7 @@ fun ProfileScreen(
                 StatColumn(number = "${user.hoursPlayed}h", label = "Giờ ra sân")
                 VerticalDivider(modifier = Modifier.height(36.dp), color = BadmiBorderLight)
                 StatColumn(number = "${user.punctualityRate}%", label = "Đúng hẹn")
+            }
             }
         }
 
@@ -296,30 +300,32 @@ fun ProfileScreen(
                 }
             }
 
-            ProfileMenuItem(
-                icon = Icons.Outlined.Person,
-                title = "Chỉnh sửa hồ sơ cầu lông & Ảnh đại diện",
-                subtitle = "Chiều cao ${user.heightCm}cm • ${user.handedness} • ${user.playStyle}",
-                onClick = onNavigateToEditProfile
-            )
-            ProfileMenuItem(
-                icon = Icons.Outlined.FavoriteBorder,
-                title = "Sân đối tác yêu thích",
-                subtitle = "$favCount sân đã đánh dấu",
-                onClick = onNavigateToFavorites
-            )
-            ProfileMenuItem(
-                icon = Icons.Outlined.ConfirmationNumber,
-                title = "Ví mã ưu đãi & Đổi điểm thưởng",
-                subtitle = "$voucherCount mã khả dụng • Đang có ${user.loyaltyPoints} điểm",
-                onClick = onNavigateToVouchers
-            )
-            ProfileMenuItem(
-                icon = Icons.Outlined.Notifications,
-                title = "Thông báo hệ thống",
-                subtitle = if (unreadNotif > 0) "$unreadNotif thông báo chưa đọc" else "Đã xem tất cả thông báo",
-                onClick = onNavigateToNotifications
-            )
+            if (isLoggedIn) {
+                ProfileMenuItem(
+                    icon = Icons.Outlined.Person,
+                    title = "Chỉnh sửa hồ sơ cầu lông & Ảnh đại diện",
+                    subtitle = "Chiều cao ${user.heightCm}cm • ${user.handedness} • ${user.playStyle}",
+                    onClick = onNavigateToEditProfile
+                )
+                ProfileMenuItem(
+                    icon = Icons.Outlined.FavoriteBorder,
+                    title = "Sân đối tác yêu thích",
+                    subtitle = "$favCount sân đã đánh dấu",
+                    onClick = onNavigateToFavorites
+                )
+                ProfileMenuItem(
+                    icon = Icons.Outlined.ConfirmationNumber,
+                    title = "Ví mã ưu đãi & Đổi điểm thưởng",
+                    subtitle = "$voucherCount mã khả dụng • Đang có ${user.loyaltyPoints} điểm",
+                    onClick = onNavigateToVouchers
+                )
+                ProfileMenuItem(
+                    icon = Icons.Outlined.Notifications,
+                    title = "Thông báo hệ thống",
+                    subtitle = if (unreadNotif > 0) "$unreadNotif thông báo chưa đọc" else "Đã xem tất cả thông báo",
+                    onClick = onNavigateToNotifications
+                )
+            }
             ProfileMenuItem(
                 icon = Icons.Outlined.Settings,
                 title = "Cài đặt ứng dụng & Giao diện",
@@ -341,6 +347,7 @@ fun ProfileScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PartnerPortalAuthDialog(
     onDismiss: () -> Unit,
@@ -351,90 +358,100 @@ private fun PartnerPortalAuthDialog(
     var pwdVisible by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = {
+        containerColor = BadmiSurface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Lock, contentDescription = null, tint = BadmiPrimary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Xác thực Chủ sân Đối tác", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("Xác thực Chủ sân Đối tác", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = BadmiTextPrimary)
             }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Chỉ tài khoản & mật khẩu Chủ sân do BadmiSpot cấp riêng cho từng cụm sân mới có quyền truy cập trang quản lý.",
-                    fontSize = 12.sp,
-                    color = BadmiTextSecondary
-                )
-                OutlinedTextField(
-                    value = partnerAccount,
-                    onValueChange = {
-                        partnerAccount = it
-                        errorMsg = null
-                    },
-                    label = { Text("Tài khoản / Email Chủ sân") },
-                    placeholder = { Text("VD: bt1@badmispot.vn") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = partnerPassword,
-                    onValueChange = {
-                        partnerPassword = it
-                        errorMsg = null
-                    },
-                    label = { Text("Mật khẩu được cấp") },
-                    singleLine = true,
-                    visualTransformation = if (pwdVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { pwdVisible = !pwdVisible }) {
-                            Icon(
-                                imageVector = if (pwdVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = "Hiện/ẩn mật khẩu"
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (errorMsg != null) {
-                    Surface(
-                        color = BadmiDangerLight,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMsg!!,
-                            color = BadmiDanger,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(8.dp)
+            Text(
+                text = "Chỉ tài khoản & mật khẩu Chủ sân do BadmiSpot cấp riêng cho từng cụm sân mới có quyền truy cập trang quản lý.",
+                fontSize = 12.sp,
+                color = BadmiTextSecondary
+            )
+            OutlinedTextField(
+                value = partnerAccount,
+                onValueChange = {
+                    partnerAccount = it
+                    errorMsg = null
+                },
+                label = { Text("Tài khoản / Email Chủ sân") },
+                placeholder = { Text("VD: bt1@badmispot.vn") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = partnerPassword,
+                onValueChange = {
+                    partnerPassword = it
+                    errorMsg = null
+                },
+                label = { Text("Mật khẩu được cấp") },
+                singleLine = true,
+                visualTransformation = if (pwdVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { pwdVisible = !pwdVisible }) {
+                        Icon(
+                            imageVector = if (pwdVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = "Hiện/ẩn mật khẩu"
                         )
                     }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (errorMsg != null) {
+                Surface(
+                    color = BadmiDangerLight,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorMsg!!,
+                        color = BadmiDanger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(8.dp)
+                    )
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    BadmiData.authenticatePartnerPortal(partnerAccount, partnerPassword)
-                        .onSuccess { onAuthenticated(it) }
-                        .onFailure { errorMsg = it.message }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Mở Cổng Chủ sân")
+                BadmiOutlinedButton(
+                    text = "Hủy",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(0.8f)
+                )
+                BadmiButton(
+                    text = "Mở Cổng Chủ sân",
+                    onClick = {
+                        BadmiData.authenticatePartnerPortal(partnerAccount, partnerPassword)
+                            .onSuccess { onAuthenticated(it) }
+                            .onFailure { errorMsg = it.message }
+                    },
+                    modifier = Modifier.weight(1.2f)
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Hủy", color = BadmiTextSecondary)
-            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
-    )
+    }
 }
 
 @Composable
@@ -552,6 +569,7 @@ fun EditProfileScreen(
     val quickWeaknesses = listOf("Trái tay yếu", "Hay lỗi giao cầu", "Phản tạt tầm thấp", "Hụt hơi set 3", "Bỏ nhỏ chưa đều")
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             BadmiTopBar(
                 title = "Hồ sơ cầu lông của bạn",
@@ -572,32 +590,56 @@ fun EditProfileScreen(
                         text = "Lưu hồ sơ cầu lông",
                         enabled = name.isNotBlank() && phone.isNotBlank(),
                         onClick = {
-                            BadmiData.updateUserProfile(
-                                name = name.trim(),
-                                nickname = nickname.trim(),
-                                avatarUri = avatarUri,
-                                heightCm = heightText.toIntOrNull()?.coerceIn(130, 220) ?: 172,
-                                phone = phone.trim(),
-                                email = email.trim(),
-                                skillLevel = skillLevel,
-                                playStyle = style,
-                                handedness = handedness,
-                                strengths = strengths.trim(),
-                                weaknesses = weaknesses.trim(),
-                                racketModel = racketModel.trim(),
-                                bio = bio.trim(),
-                                address = address.trim(),
-                                skillSmash = skillSmash,
-                                skillDefense = skillDefense,
-                                skillNet = skillNet,
-                                skillFootwork = skillFootwork,
-                                skillStamina = skillStamina,
-                                stringType = stringType.trim(),
-                                stringTensionKg = stringTensionText.toDoubleOrNull()?.coerceIn(8.0, 15.0) ?: 10.5,
-                                lastStrungDate = lastStrungDate.trim()
-                            )
-                            Toast.makeText(context, "Đã cập nhật hồ sơ thành công!", Toast.LENGTH_SHORT).show()
-                            onSaveSuccess()
+                            val cleanName = name.trim()
+                            val cleanPhone = phone.trim().replace(" ", "")
+                            val cleanEmail = email.trim()
+                            val parsedHeight = heightText.toIntOrNull()
+                            val parsedTension = stringTensionText.replace(',', '.').toDoubleOrNull()
+                            when {
+                                cleanName.length < 2 -> {
+                                    Toast.makeText(context, "Họ và tên cần tối thiểu 2 ký tự.", Toast.LENGTH_SHORT).show()
+                                }
+                                cleanPhone.isNotBlank() && !cleanPhone.matches(Regex("^0\\d{9}$")) -> {
+                                    Toast.makeText(context, "Số điện thoại liên hệ phải gồm 10 chữ số bắt đầu bằng số 0.", Toast.LENGTH_SHORT).show()
+                                }
+                                cleanEmail.isNotBlank() && (!cleanEmail.contains("@") || !cleanEmail.contains(".")) -> {
+                                    Toast.makeText(context, "Địa chỉ Email chưa đúng định dạng.", Toast.LENGTH_SHORT).show()
+                                }
+                                parsedHeight != null && (parsedHeight < 130 || parsedHeight > 220) -> {
+                                    Toast.makeText(context, "Chiều cao hợp lệ từ 130 đến 220 cm.", Toast.LENGTH_SHORT).show()
+                                }
+                                parsedTension != null && (parsedTension < 8.0 || parsedTension > 15.0) -> {
+                                    Toast.makeText(context, "Mức căng cước hợp lệ từ 8.0 đến 15.0 kg.", Toast.LENGTH_SHORT).show()
+                                }
+                                else -> {
+                                    BadmiData.updateUserProfile(
+                                        name = cleanName,
+                                        nickname = nickname.trim(),
+                                        avatarUri = avatarUri,
+                                        heightCm = parsedHeight?.coerceIn(130, 220) ?: 172,
+                                        phone = phone.trim(),
+                                        email = cleanEmail,
+                                        skillLevel = skillLevel,
+                                        playStyle = style,
+                                        handedness = handedness,
+                                        strengths = strengths.trim(),
+                                        weaknesses = weaknesses.trim(),
+                                        racketModel = racketModel.trim(),
+                                        bio = bio.trim(),
+                                        address = address.trim(),
+                                        skillSmash = skillSmash,
+                                        skillDefense = skillDefense,
+                                        skillNet = skillNet,
+                                        skillFootwork = skillFootwork,
+                                        skillStamina = skillStamina,
+                                        stringType = stringType.trim(),
+                                        stringTensionKg = parsedTension?.coerceIn(8.0, 15.0) ?: 10.5,
+                                        lastStrungDate = lastStrungDate.trim()
+                                    )
+                                    Toast.makeText(context, "Đã cập nhật hồ sơ thành công!", Toast.LENGTH_SHORT).show()
+                                    onSaveSuccess()
+                                }
+                            }
                         }
                     )
                 }
@@ -609,6 +651,7 @@ fun EditProfileScreen(
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
@@ -650,16 +693,19 @@ fun EditProfileScreen(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TextButton(
+                    Spacer(modifier = Modifier.height(10.dp))
+                    BadmiCompactOutlinedButton(
+                        text = "Chọn ảnh đại diện từ thư viện máy",
                         onClick = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        }
-                    ) {
-                        Text("Chọn ảnh đại diện từ thư viện máy", fontWeight = FontWeight.Bold, color = BadmiPrimary, fontSize = 13.sp)
-                    }
+                        },
+                        borderColor = BadmiPrimary.copy(alpha = 0.4f),
+                        contentColor = BadmiPrimaryText,
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    )
                     Text("Hoặc chọn khung màu đại diện nhanh:", fontSize = 11.sp, color = BadmiTextMuted)
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
@@ -942,8 +988,22 @@ fun EditProfileScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = stringTensionText,
-                        onValueChange = { stringTensionText = it },
+                        onValueChange = { input ->
+                            val filtered = buildString {
+                                var hasDot = false
+                                for (ch in input) {
+                                    if (ch.isDigit()) append(ch)
+                                    else if ((ch == '.' || ch == ',') && !hasDot) {
+                                        append('.')
+                                        hasDot = true
+                                    }
+                                }
+                            }.take(4)
+                            stringTensionText = filtered
+                        },
                         label = { Text("Mức căng (kg)") },
+                        placeholder = { Text("10.5") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp)
@@ -970,7 +1030,7 @@ fun FavoritesScreen(
     onNavigateToCourtDetail: (String) -> Unit,
     onNavigateToBookingSlot: (String) -> Unit = onNavigateToCourtDetail
 ) {
-    val favorites = BadmiData.sampleCourts.filter { it.isFavorite }
+    val favorites = if (BadmiData.isLoggedIn) BadmiData.sampleCourts.filter { it.isFavorite } else emptyList()
 
     Scaffold(
         topBar = {
@@ -1012,7 +1072,10 @@ fun FavoritesScreen(
 }
 
 @Composable
-fun VouchersScreen(onBackClick: () -> Unit) {
+fun VouchersScreen(
+    onBackClick: () -> Unit,
+    onNavigateToLogin: () -> Unit = {}
+) {
     val context = LocalContext.current
     val user = BadmiData.sampleUser
     var promoInput by remember { mutableStateOf("") }
@@ -1037,6 +1100,16 @@ fun VouchersScreen(onBackClick: () -> Unit) {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (!BadmiData.isLoggedIn) {
+                EmptyStateTemplate(
+                    icon = Icons.Outlined.ConfirmationNumber,
+                    title = "Đăng nhập để mở ví ưu đãi",
+                    description = "Quà điểm thưởng và mã giảm giá cá nhân sẽ hiển thị ngay sau khi bạn đăng nhập tài khoản.",
+                    buttonText = "Đăng nhập ngay",
+                    onButtonClick = onNavigateToLogin
+                )
+                return@Scaffold
+            }
             // Đổi điểm thưởng Loyalty
             BadmiCard {
                 Row(
@@ -1055,7 +1128,9 @@ fun VouchersScreen(onBackClick: () -> Unit) {
                         Text("Đặt sân +10 điểm/giờ • Hoàn tất kèo đấu +15 điểm", fontSize = 11.sp, color = BadmiTextSecondary)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Button(
+                    BadmiCompactButton(
+                        text = "Đổi ngay",
+                        enabled = user.loyaltyPoints >= BadmiRepository.LOYALTY_REDEEM_POINTS_COST,
                         onClick = {
                             BadmiData.redeemLoyaltyVoucher()
                                 .onSuccess { v ->
@@ -1065,12 +1140,9 @@ fun VouchersScreen(onBackClick: () -> Unit) {
                                     Toast.makeText(context, err.message, Toast.LENGTH_LONG).show()
                                 }
                         },
-                        enabled = user.loyaltyPoints >= BadmiRepository.LOYALTY_REDEEM_POINTS_COST,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                    ) {
-                        Text("Đổi ngay", fontSize = 12.sp)
-                    }
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                    )
                 }
             }
 
@@ -1095,7 +1167,8 @@ fun VouchersScreen(onBackClick: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     )
-                    Button(
+                    BadmiCompactButton(
+                        text = "Lưu mã",
                         onClick = {
                             BadmiData.claimPromoCode(promoInput)
                                 .onSuccess { v ->
@@ -1108,11 +1181,9 @@ fun VouchersScreen(onBackClick: () -> Unit) {
                                     promoMessage = err.message
                                 }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                    ) {
-                        Text("Lưu mã")
-                    }
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                    )
                 }
                 if (promoMessage != null) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1160,27 +1231,22 @@ fun VouchersScreen(onBackClick: () -> Unit) {
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Button(
+                        BadmiCompactButton(
+                            text = when {
+                                voucher.remainingUses <= 0 -> "Hết lượt"
+                                voucher.isSelected -> "Đang chọn"
+                                else -> "Dùng ngay"
+                            },
+                            enabled = voucher.remainingUses > 0,
+                            containerColor = if (voucher.isSelected) BadmiMint else BadmiPrimary,
                             onClick = {
                                 val res = BadmiData.selectVoucher(voucher.code)
                                 val msg = if (res != null) "Đã chọn mã ${voucher.code}" else "Đã bỏ chọn mã ${voucher.code}"
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             },
-                            enabled = voucher.remainingUses > 0,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (voucher.isSelected) BadmiMint else BadmiPrimary
-                            )
-                        ) {
-                            Text(
-                                text = when {
-                                    voucher.remainingUses <= 0 -> "Hết lượt"
-                                    voucher.isSelected -> "Đang chọn"
-                                    else -> "Dùng ngay"
-                                },
-                                fontSize = 12.sp
-                            )
-                        }
+                            cornerRadius = 12.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp)
+                        )
                     }
                 }
             }
@@ -1189,7 +1255,10 @@ fun VouchersScreen(onBackClick: () -> Unit) {
 }
 
 @Composable
-fun NotificationsScreen(onBackClick: () -> Unit) {
+fun NotificationsScreen(
+    onBackClick: () -> Unit,
+    onNavigateToLogin: () -> Unit = {}
+) {
     Scaffold(
         topBar = {
             BadmiTopBar(
@@ -1197,8 +1266,16 @@ fun NotificationsScreen(onBackClick: () -> Unit) {
                 subtitle = "Cập nhật lịch đặt, kèo đấu & ưu đãi",
                 onBackClick = onBackClick,
                 actions = {
-                    TextButton(onClick = { BadmiData.markAllNotificationsAsRead() }) {
-                        Text("Đánh dấu đã đọc", fontSize = 12.sp, color = BadmiPrimary)
+                    if (BadmiData.isLoggedIn) {
+                        BadmiCompactOutlinedButton(
+                            text = "Đã đọc hết",
+                            onClick = { BadmiData.markAllNotificationsAsRead() },
+                            borderColor = BadmiPrimary.copy(alpha = 0.35f),
+                            contentColor = BadmiPrimaryText,
+                            cornerRadius = 10.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(end = 10.dp)
+                        )
                     }
                 }
             )
@@ -1213,6 +1290,16 @@ fun NotificationsScreen(onBackClick: () -> Unit) {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (!BadmiData.isLoggedIn) {
+                EmptyStateTemplate(
+                    icon = Icons.Outlined.Notifications,
+                    title = "Bạn chưa đăng nhập",
+                    description = "Đăng nhập để nhận nhắc nhở lịch ra sân và thông báo từ phòng ghép trận.",
+                    buttonText = "Đăng nhập ngay",
+                    onButtonClick = onNavigateToLogin
+                )
+                return@Scaffold
+            }
             BadmiData.sampleNotifications.forEach { notif ->
                 BadmiCard(onClick = { BadmiData.markNotificationAsRead(notif.id) }) {
                     Row(
@@ -1254,6 +1341,7 @@ fun NotificationsScreen(onBackClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBackClick: () -> Unit,
@@ -1285,7 +1373,7 @@ fun SettingsScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (playerAccounts.size > 1) {
+            if (BadmiData.isLoggedIn && playerAccounts.size > 1) {
                 BadmiCard {
                     Text("Tài khoản Người chơi cục bộ (${playerAccounts.size})", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1369,18 +1457,22 @@ fun SettingsScreen(
                     text = "Đổi mật khẩu tài khoản",
                     onClick = { showChangePasswordDialog = true }
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                BadmiOutlinedButton(
+                    text = "Đăng xuất tài khoản",
+                    borderColor = BadmiDanger,
+                    contentColor = BadmiDanger,
+                    onClick = {
+                        BadmiData.logout()
+                        onLogout()
+                    }
+                )
+            } else {
+                BadmiButton(
+                    text = "Đăng nhập / Tạo tài khoản",
+                    onClick = onLogout
+                )
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            BadmiOutlinedButton(
-                text = "Đăng xuất tài khoản",
-                borderColor = BadmiDanger,
-                contentColor = BadmiDanger,
-                onClick = {
-                    BadmiData.logout()
-                    onLogout()
-                }
-            )
         }
     }
 
@@ -1398,12 +1490,11 @@ fun SettingsScreen(
                 )
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Đã hiểu",
                     onClick = { showTermsDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) {
-                    Text("Đã hiểu")
-                }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             }
         )
     }
@@ -1419,17 +1510,17 @@ fun SettingsScreen(
                 )
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Khôi phục",
+                    containerColor = BadmiDanger,
                     onClick = {
                         BadmiData.resetDataToSeed()
                         BadmiData.switchAccountForDemo("user_1")
                         showResetDialog = false
                         Toast.makeText(context, "Đã khôi phục dữ liệu mẫu!", Toast.LENGTH_SHORT).show()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiDanger)
-                ) {
-                    Text("Khôi phục", color = Color.White)
-                }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showResetDialog = false }) {
@@ -1443,66 +1534,111 @@ fun SettingsScreen(
         var curPass by remember { mutableStateOf("") }
         var newPass by remember { mutableStateOf("") }
         var confirmPass by remember { mutableStateOf("") }
+        var curVisible by remember { mutableStateOf(false) }
+        var newVisible by remember { mutableStateOf(false) }
+        var confirmVisible by remember { mutableStateOf(false) }
         var passError by remember { mutableStateOf<String?>(null) }
 
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showChangePasswordDialog = false },
-            title = { Text("Đổi mật khẩu tài khoản", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = curPass,
-                        onValueChange = { curPass = it; passError = null },
-                        label = { Text("Mật khẩu hiện tại") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = newPass,
-                        onValueChange = { newPass = it; passError = null },
-                        label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = confirmPass,
-                        onValueChange = { confirmPass = it; passError = null },
-                        label = { Text("Nhập lại mật khẩu mới") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    passError?.let { err ->
-                        Text(err, fontSize = 11.sp, color = BadmiDanger)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (newPass != confirmPass) {
-                            passError = "Mật khẩu xác nhận không khớp."
-                        } else {
-                            BadmiData.changePassword(curPass, newPass)
-                                .onSuccess {
-                                    showChangePasswordDialog = false
-                                    Toast.makeText(context, "Đã đổi mật khẩu thành công!", Toast.LENGTH_SHORT).show()
-                                }
-                                .onFailure { err ->
-                                    passError = err.message ?: "Không thể đổi mật khẩu."
-                                }
+            containerColor = BadmiSurface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Đổi mật khẩu tài khoản", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = BadmiTextPrimary)
+                OutlinedTextField(
+                    value = curPass,
+                    onValueChange = { curPass = it; passError = null },
+                    label = { Text("Mật khẩu hiện tại") },
+                    singleLine = true,
+                    visualTransformation = if (curVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { curVisible = !curVisible }) {
+                            Icon(
+                                imageVector = if (curVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Hiện/ẩn"
+                            )
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newPass,
+                    onValueChange = { newPass = it; passError = null },
+                    label = { Text("Mật khẩu mới (tối thiểu 6 ký tự)") },
+                    singleLine = true,
+                    visualTransformation = if (newVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { newVisible = !newVisible }) {
+                            Icon(
+                                imageVector = if (newVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Hiện/ẩn"
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPass,
+                    onValueChange = { confirmPass = it; passError = null },
+                    label = { Text("Nhập lại mật khẩu mới") },
+                    singleLine = true,
+                    visualTransformation = if (confirmVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { confirmVisible = !confirmVisible }) {
+                            Icon(
+                                imageVector = if (confirmVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Hiện/ẩn"
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                passError?.let { err ->
+                    Text(err, fontSize = 12.sp, color = BadmiDanger)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Xác nhận đổi")
+                    BadmiOutlinedButton(
+                        text = "Hủy",
+                        onClick = { showChangePasswordDialog = false },
+                        modifier = Modifier.weight(0.8f)
+                    )
+                    BadmiButton(
+                        text = "Xác nhận đổi",
+                        onClick = {
+                            if (newPass != confirmPass) {
+                                passError = "Mật khẩu xác nhận không khớp."
+                            } else {
+                                BadmiData.changePassword(curPass, newPass)
+                                    .onSuccess {
+                                        showChangePasswordDialog = false
+                                        Toast.makeText(context, "Đã đổi mật khẩu thành công!", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure { err ->
+                                        passError = err.message ?: "Không thể đổi mật khẩu."
+                                    }
+                            }
+                        },
+                        modifier = Modifier.weight(1.2f)
+                    )
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showChangePasswordDialog = false }) {
-                    Text("Hủy")
-                }
+                Spacer(modifier = Modifier.height(12.dp))
             }
-        )
+        }
     }
 }
 

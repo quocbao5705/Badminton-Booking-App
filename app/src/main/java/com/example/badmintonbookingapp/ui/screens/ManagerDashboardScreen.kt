@@ -104,12 +104,18 @@ fun ManagerDashboardScreen(
                 },
                 onBackClick = onBackClick,
                 actions = {
-                    TextButton(onClick = {
-                        BadmiData.exitPartnerPortal()
-                        onSwitchToPlayerHome()
-                    }) {
-                        Text("Thoát Chủ sân", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BadmiDanger)
-                    }
+                    BadmiCompactOutlinedButton(
+                        text = "Thoát Chủ sân",
+                        onClick = {
+                            BadmiData.exitPartnerPortal()
+                            onSwitchToPlayerHome()
+                        },
+                        borderColor = BadmiDanger.copy(alpha = 0.45f),
+                        contentColor = BadmiDangerText,
+                        cornerRadius = 10.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
                 }
             )
         }
@@ -189,6 +195,8 @@ fun ManagerDashboardScreen(
             when (selectedTab) {
                 0 -> ManagerSlotMatrixTab(courts = managedCourts, onViewDetail = onViewBookingDetail)
                 1 -> ManagerCheckInTab(
+                    isSuperAdmin = isSuperAdmin,
+                    managedCourtId = managedCourts.first().id,
                     onCheckInSuccess = { bk ->
                         Toast.makeText(context, "Đã check-in vé ${bk.bookingCode}!", Toast.LENGTH_SHORT).show()
                     },
@@ -224,7 +232,7 @@ private fun ManagerSlotMatrixTab(
     val selectedDay = days[selectedDayIdx]
 
     val courtNumbers = remember(selectedCourt.totalCourts) {
-        (1..selectedCourt.totalCourts.coerceIn(1, 12)).map { "Sân %02d".format(it) }
+        (1..selectedCourt.totalCourts.coerceIn(1, 20)).map { "Sân %02d".format(it) }
     }
     var selectedSubCourt by remember(selectedCourt.id) { mutableStateOf(courtNumbers.first()) }
     val slots = BadmiData.getTimeSlotsForCourt(selectedCourt, selectedSubCourt, selectedDay.dateKey)
@@ -316,17 +324,19 @@ private fun ManagerSlotMatrixTab(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     pair.forEach { slot ->
-                        val bg = when (slot.lockType) {
-                            SlotLockType.BOOKING -> BadmiPrimary
-                            SlotLockType.WALK_IN -> BadmiOrangeLight
-                            SlotLockType.MAINTENANCE -> BadmiSurfaceVariant
-                            null -> BadmiSurface
+                        val isPastEmpty = slot.isPast && slot.lockType == null
+                        val bg = when {
+                            slot.lockType == SlotLockType.BOOKING -> BadmiPrimary
+                            slot.lockType == SlotLockType.WALK_IN -> BadmiOrangeLight
+                            slot.lockType == SlotLockType.MAINTENANCE -> BadmiSurfaceVariant
+                            isPastEmpty -> BadmiSurfaceVariant.copy(alpha = 0.7f)
+                            else -> BadmiSurface
                         }
-                        val fg = when (slot.lockType) {
-                            SlotLockType.BOOKING -> Color.White
-                            SlotLockType.WALK_IN -> BadmiOrange
-                            SlotLockType.MAINTENANCE -> BadmiTextMuted
-                            null -> BadmiTextPrimary
+                        val fg = when {
+                            slot.lockType == SlotLockType.BOOKING -> Color.White
+                            slot.lockType == SlotLockType.WALK_IN -> BadmiOrange
+                            slot.lockType == SlotLockType.MAINTENANCE || isPastEmpty -> BadmiTextMuted
+                            else -> BadmiTextPrimary
                         }
                         val borderCol = when (slot.lockType) {
                             SlotLockType.BOOKING -> BadmiPrimary
@@ -336,20 +346,21 @@ private fun ManagerSlotMatrixTab(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(13.dp))
                                 .background(bg)
-                                .border(1.dp, borderCol, RoundedCornerShape(12.dp))
-                                .clickable { slotActionTarget = slot }
+                                .border(1.dp, borderCol, RoundedCornerShape(13.dp))
+                                .clickable(enabled = !isPastEmpty) { slotActionTarget = slot }
                                 .padding(10.dp)
                         ) {
                             Column {
                                 Text(slot.time, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = fg)
                                 Text(
-                                    text = when (slot.lockType) {
-                                        SlotLockType.BOOKING -> "App: ${slot.lockNote.ifBlank { "Đã đặt" }}"
-                                        SlotLockType.WALK_IN -> "Quầy: ${slot.lockNote}"
-                                        SlotLockType.MAINTENANCE -> "Khóa: ${slot.lockNote}"
-                                        null -> "Trống • ${formatCurrency(slot.price)}"
+                                    text = when {
+                                        slot.lockType == SlotLockType.BOOKING -> "App: ${slot.lockNote.ifBlank { "Đã đặt" }}"
+                                        slot.lockType == SlotLockType.WALK_IN -> "Quầy: ${slot.lockNote}"
+                                        slot.lockType == SlotLockType.MAINTENANCE -> "Khóa: ${slot.lockNote}"
+                                        isPastEmpty -> "Đã qua giờ"
+                                        else -> "Trống • ${formatCurrency(slot.price)}"
                                     },
                                     fontSize = 10.sp,
                                     color = if (slot.lockType == SlotLockType.BOOKING) Color.White.copy(alpha = 0.9f) else fg,
@@ -440,6 +451,24 @@ private fun ManagerSlotMatrixTab(
                                         onViewDetail(id)
                                     }
                                 )
+                                BadmiOutlinedButton(
+                                    text = "Hủy & hoàn tiền 100%",
+                                    borderColor = BadmiDanger,
+                                    contentColor = BadmiDangerText,
+                                    onClick = {
+                                        val ok = BadmiData.cancelBooking(
+                                            target.lockedBookingId,
+                                            "Chủ sân hỗ trợ hủy & giải phóng khung giờ",
+                                            byManager = true
+                                        )
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "Đã hủy vé & nhả khung giờ ${target.time}!" else "Không thể hủy vé này.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        slotActionTarget = null
+                                    }
+                                )
                             }
                         }
                         else -> {
@@ -475,6 +504,8 @@ private fun ManagerSlotMatrixTab(
 
 @Composable
 private fun ManagerCheckInTab(
+    isSuperAdmin: Boolean,
+    managedCourtId: String,
     onCheckInSuccess: (BookingItem) -> Unit,
     onViewDetail: (String) -> Unit
 ) {
@@ -495,7 +526,11 @@ private fun ManagerCheckInTab(
         }
     }
 
-    val upcoming = BadmiData.getFilteredBookings(status = "Sắp tới", includeAllUsers = true)
+    val upcoming = BadmiData.getFilteredBookings(
+        status = "Sắp tới",
+        includeAllUsers = true,
+        courtIdFilter = if (isSuperAdmin) "ALL" else managedCourtId
+    )
 
     Column(
         modifier = Modifier
@@ -733,11 +768,22 @@ private fun ManagerBookingsRevenueTab(
     val context = LocalContext.current
     var statusFilter by remember { mutableStateOf("Tất cả") }
     val effectiveFilter = if (isSuperAdmin) selectedCourtFilter else courts.first().id
-    val bookings = BadmiData.getFilteredBookings(
+    val rawBookings = BadmiData.getFilteredBookings(
         status = statusFilter,
         includeAllUsers = true,
         courtIdFilter = effectiveFilter
     )
+    val bookings = remember(rawBookings, selectedPeriodDays) {
+        if (selectedPeriodDays <= 0) rawBookings
+        else {
+            val todayKey = BadmiDateUtils.todayKey()
+            val minMillis = System.currentTimeMillis() - selectedPeriodDays * 86_400_000L
+            rawBookings.filter { bk ->
+                if (selectedPeriodDays == 1) bk.dateKey == todayKey || bk.date.contains("Hôm nay", true)
+                else bk.createdAtMillis == 0L || bk.createdAtMillis >= minMillis
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -781,15 +827,39 @@ private fun ManagerBookingsRevenueTab(
             }
         }
 
-        // Biểu đồ Doanh thu & Lấp đầy 7 ngày gần nhất
+        // Biểu đồ Doanh thu & Lấp đầy 7 ngày theo dữ liệu thực
         BadmiCard {
             val activeBookings = bookings.filter { it.status != "Đã hủy" }
             val totalRev = activeBookings.sumOf { it.totalPrice }
             val dayLabels = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")
-            val dayValues = remember(activeBookings.size) {
-                val base = listOf(0.45f, 0.52f, 0.60f, 0.58f, 0.75f, 0.92f, 0.85f)
-                val boost = (activeBookings.size.coerceAtMost(8) * 0.02f)
-                base.map { (it + boost).coerceIn(0.15f, 1f) }
+            val dayValues = remember(activeBookings) {
+                val buckets = IntArray(7)
+                activeBookings.forEach { bk ->
+                    val slotIdx = when {
+                        bk.date.contains("Thứ Hai", true) -> 0
+                        bk.date.contains("Thứ Ba", true) -> 1
+                        bk.date.contains("Thứ Tư", true) -> 2
+                        bk.date.contains("Thứ Năm", true) -> 3
+                        bk.date.contains("Thứ Sáu", true) -> 4
+                        bk.date.contains("Thứ Bảy", true) -> 5
+                        bk.date.contains("Chủ Nhật", true) -> 6
+                        else -> {
+                            val cal = java.util.Calendar.getInstance()
+                            when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+                                java.util.Calendar.MONDAY -> 0
+                                java.util.Calendar.TUESDAY -> 1
+                                java.util.Calendar.WEDNESDAY -> 2
+                                java.util.Calendar.THURSDAY -> 3
+                                java.util.Calendar.FRIDAY -> 4
+                                java.util.Calendar.SATURDAY -> 5
+                                else -> 6
+                            }
+                        }
+                    }
+                    buckets[slotIdx] += bk.totalPrice
+                }
+                val maxVal = buckets.maxOrNull()?.coerceAtLeast(1) ?: 1
+                buckets.map { v -> if (v == 0) 0.08f else (v.toFloat() / maxVal.toFloat()).coerceIn(0.16f, 1f) }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -853,7 +923,16 @@ private fun ManagerBookingsRevenueTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(bk.bookingCode, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
+                        Text(
+                            text = bk.bookingCode,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = BadmiTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         BadmiBadge(
                             text = "${bk.status} • ${bk.paymentStatus}",
                             containerColor = when {
@@ -888,38 +967,43 @@ private fun ManagerBookingsRevenueTab(
                     ) {
                         Text(formatCurrency(bk.totalPrice), fontWeight = FontWeight.Bold, color = BadmiPrimary)
                         if (bk.status == "Sắp tới") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 if (needsPaymentApprove) {
-                                    OutlinedButton(
+                                    BadmiCompactOutlinedButton(
+                                        text = "Duyệt CK",
                                         onClick = {
                                             BadmiData.confirmBookingPayment(bk.id)
                                             Toast.makeText(context, "Đã duyệt thanh toán cho ${bk.bookingCode}", Toast.LENGTH_SHORT).show()
                                         },
-                                        shape = RoundedCornerShape(14.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                    ) {
-                                        Text("Duyệt CK", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
+                                        borderColor = BadmiPrimary.copy(alpha = 0.4f),
+                                        contentColor = BadmiPrimaryText,
+                                        cornerRadius = 11.dp,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                                    )
                                 }
-                                TextButton(
+                                BadmiCompactOutlinedButton(
+                                    text = "Hủy",
                                     onClick = {
                                         BadmiData.cancelBooking(bk.id, "Chủ sân hủy & hoàn tiền theo yêu cầu khách", byManager = true)
                                         Toast.makeText(context, "Đã hủy & nhả sân vé ${bk.bookingCode}", Toast.LENGTH_SHORT).show()
-                                    }
-                                ) {
-                                    Text("Hủy", color = BadmiDanger, fontSize = 12.sp)
-                                }
-                                Button(
+                                    },
+                                    borderColor = BadmiDanger.copy(alpha = 0.4f),
+                                    contentColor = BadmiDangerText,
+                                    cornerRadius = 11.dp,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                                BadmiCompactButton(
+                                    text = "Check-in",
                                     onClick = {
                                         BadmiData.completeBooking(bk.id)
                                         Toast.makeText(context, "Đã check-in ${bk.bookingCode}", Toast.LENGTH_SHORT).show()
                                     },
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                                ) {
-                                    Text("Check-in", fontSize = 12.sp, color = Color.White)
-                                }
+                                    cornerRadius = 11.dp,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                                )
                             }
                         }
                     }
@@ -965,9 +1049,14 @@ private fun ManagerPartnerCourtsConfigTab(
                 color = BadmiTextPrimary
             )
             if (isSuperAdmin) {
-                TextButton(onClick = { showCreateCourtDialog = true }) {
-                    Text("+ Thêm sân mới", color = BadmiPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
+                BadmiCompactOutlinedButton(
+                    text = "Thêm sân mới",
+                    leadingIcon = Icons.Default.Add,
+                    onClick = { showCreateCourtDialog = true },
+                    borderColor = BadmiPrimary.copy(alpha = 0.4f),
+                    contentColor = BadmiPrimaryText,
+                    cornerRadius = 11.dp
+                )
             }
         }
 
@@ -995,13 +1084,13 @@ private fun ManagerPartnerCourtsConfigTab(
                     Text(selectedCourt.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = BadmiTextPrimary)
                     Text("${selectedCourt.district} • ${selectedCourt.address}", fontSize = 12.sp, color = BadmiTextSecondary)
                 }
-                OutlinedButton(
+                BadmiCompactOutlinedButton(
+                    text = "Sửa thông tin sân",
                     onClick = { editingCourt = selectedCourt },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text("Sửa thông tin sân", fontSize = 12.sp)
-                }
+                    borderColor = BadmiPrimary.copy(alpha = 0.4f),
+                    contentColor = BadmiPrimaryText,
+                    cornerRadius = 11.dp
+                )
             }
             Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = BadmiBorderLight)
@@ -1060,14 +1149,13 @@ private fun ManagerPartnerCourtsConfigTab(
                     color = BadmiTextSecondary
                 )
             }
-            Button(
+            BadmiCompactButton(
+                text = "Thêm món",
+                leadingIcon = Icons.Default.Add,
                 onClick = { showAddServiceDialog = true },
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("+ Thêm món", fontSize = 12.sp)
-            }
+                cornerRadius = 12.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
 
         selectedCourt.services.forEach { srv ->
@@ -1102,18 +1190,27 @@ private fun ManagerPartnerCourtsConfigTab(
                         },
                         colors = SwitchDefaults.colors(checkedTrackColor = BadmiPrimary)
                     )
-                    IconButton(onClick = { editingService = srv }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Sửa", tint = BadmiPrimary, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(
+                    BadmiTactileIconButton(
+                        icon = Icons.Default.Edit,
+                        contentDescription = "Sửa",
+                        onClick = { editingService = srv },
+                        size = 34.dp,
+                        iconSize = 17.dp,
+                        containerColor = BadmiPrimaryLight,
+                        contentColor = BadmiPrimary
+                    )
+                    BadmiTactileIconButton(
+                        icon = Icons.Outlined.Delete,
+                        contentDescription = "Xóa",
                         onClick = {
                             BadmiData.removeCourtServiceItem(selectedCourt.id, srv.id)
                             Toast.makeText(context, "Đã xóa ${srv.name}", Toast.LENGTH_SHORT).show()
                         },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Xóa", tint = BadmiDanger, modifier = Modifier.size(18.dp))
-                    }
+                        size = 34.dp,
+                        iconSize = 17.dp,
+                        containerColor = BadmiDangerLight,
+                        contentColor = BadmiDanger
+                    )
                 }
             }
         }
@@ -1220,7 +1317,9 @@ private fun ManagerPartnerCourtsConfigTab(
                 }
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Lưu cấu hình",
+                    enabled = name.isNotBlank() && address.isNotBlank(),
                     onClick = {
                         val price = priceText.toIntOrNull() ?: 100000
                         val peak = peakPriceText.toIntOrNull() ?: (price + 20000)
@@ -1251,11 +1350,8 @@ private fun ManagerPartnerCourtsConfigTab(
                         showCreateCourtDialog = false
                         editingCourt = null
                     },
-                    enabled = name.isNotBlank() && address.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) {
-                    Text("Lưu cấu hình")
-                }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -1328,7 +1424,9 @@ private fun ManagerPartnerCourtsConfigTab(
                 }
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Lưu món",
+                    enabled = srvName.isNotBlank(),
                     onClick = {
                         val price = srvPriceText.toIntOrNull() ?: 30000
                         BadmiData.saveCourtServiceItem(
@@ -1346,11 +1444,8 @@ private fun ManagerPartnerCourtsConfigTab(
                         showAddServiceDialog = false
                         editingService = null
                     },
-                    enabled = srvName.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) {
-                    Text("Lưu món")
-                }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             },
             dismissButton = {
                 TextButton(onClick = {

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.badmintonbookingapp.data.BadmiData
@@ -35,6 +36,14 @@ fun MyBookingsScreen(
     onNavigateToCancel: (String) -> Unit,
     onNavigateToRebook: (String) -> Unit = {}
 ) {
+    if (!BadmiData.isLoggedIn) {
+        EmptyStateView(
+            title = "Bạn đang ở chế độ Khách",
+            subtitle = "Vui lòng đăng nhập tại tab Hồ sơ hoặc đặt một sân mới để quản lý vé QR và lịch sử đặt sân của bạn."
+        )
+        return
+    }
+
     val tabs = listOf("Sắp tới", "Đã hoàn thành", "Đã hủy")
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -44,7 +53,6 @@ fun MyBookingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BadmiBackground)
-            .padding(bottom = 80.dp)
     ) {
         BadmiTopBar(
             title = "Lịch hẹn ra sân",
@@ -100,7 +108,7 @@ fun MyBookingsScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 filteredBookings.forEach { booking ->
@@ -157,8 +165,12 @@ fun BookingItemCard(
                 text = "Mã: ${booking.bookingCode}",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = BadmiTextPrimary
+                color = BadmiTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            Spacer(modifier = Modifier.width(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 BadmiBadge(
                     text = booking.paymentStatus,
@@ -237,50 +249,48 @@ fun BookingItemCard(
                 color = BadmiPrimary
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (booking.status == "Sắp tới") {
                     if (canReschedule) {
-                        TextButton(onClick = onReschedule) {
-                            Text("Đổi giờ", fontSize = 12.sp, color = BadmiPrimary, fontWeight = FontWeight.SemiBold)
-                        }
+                        BadmiCompactOutlinedButton(
+                            text = "Đổi giờ",
+                            onClick = onReschedule,
+                            borderColor = BadmiPrimary.copy(alpha = 0.35f),
+                            contentColor = BadmiPrimaryText,
+                            cornerRadius = 11.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                        )
                     }
-                    TextButton(
+                    BadmiCompactOutlinedButton(
+                        text = "Hủy",
                         onClick = onCancel,
-                        colors = ButtonDefaults.textButtonColors(contentColor = BadmiDanger)
-                    ) {
-                        Text("Hủy", fontSize = 12.sp)
-                    }
-
-                    Button(
+                        borderColor = BadmiDanger.copy(alpha = 0.4f),
+                        contentColor = BadmiDangerText,
+                        cornerRadius = 11.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                    BadmiCompactButton(
+                        text = "Vé QR",
+                        leadingIcon = Icons.Default.QrCode,
                         onClick = onViewDetail,
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BadmiPrimary,
-                            contentColor = BadmiTextWhite
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.QrCode,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Vé QR", fontSize = 12.sp)
-                        }
-                    }
+                        cornerRadius = 11.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    )
                 } else {
-                    TextButton(onClick = onRebook) {
-                        Text("Đặt lại sân", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadmiPrimary)
-                    }
-                    OutlinedButton(
+                    BadmiCompactButton(
+                        text = "Đặt lại",
+                        onClick = onRebook,
+                        cornerRadius = 11.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                    BadmiCompactOutlinedButton(
+                        text = "Chi tiết vé",
                         onClick = onViewDetail,
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text("Chi tiết vé", fontSize = 12.sp)
-                    }
+                        borderColor = BadmiBorder,
+                        contentColor = BadmiTextPrimary,
+                        cornerRadius = 11.dp,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                    )
                 }
             }
         }
@@ -294,7 +304,7 @@ fun BookingDetailQrScreen(
     onCancelClick: () -> Unit,
     onRecruitMatchClick: (String) -> Unit = {}
 ) {
-    val booking = BadmiData.sampleBookings.find { it.id == bookingId } ?: BadmiData.sampleBookings.firstOrNull()
+    val booking = BadmiData.sampleBookings.find { it.id == bookingId }
     val context = LocalContext.current
     var showRescheduleDialog by remember { mutableStateOf(false) }
 
@@ -314,19 +324,25 @@ fun BookingDetailQrScreen(
 
         val court = BadmiData.sampleCourts.find { it.id == booking.courtId }
         val canReschedule = BadmiData.getCancelPolicy(booking.id) == CancelPolicy.FULL_REFUND
-        val badgeText = when (booking.status) {
-            "Đã hoàn thành" -> "ĐÃ CHECK-IN & HOÀN THÀNH"
-            "Đã hủy" -> "LỊCH ĐẶT ĐÃ HỦY"
+        val isPendingCounterOrCheck = booking.status == "Sắp tới" && (
+            booking.paymentStatus.contains("Chờ", ignoreCase = true)
+        )
+        val badgeText = when {
+            booking.status == "Đã hoàn thành" -> "ĐÃ CHECK-IN & HOÀN THÀNH"
+            booking.status == "Đã hủy" -> "LỊCH ĐẶT ĐÃ HỦY"
+            isPendingCounterOrCheck -> "ĐANG GIỮ CHỖ • CHỜ XÁC NHẬN"
             else -> "VÉ HỢP LỆ • SẴN SÀNG NHẬN SÂN"
         }
-        val badgeBg = when (booking.status) {
-            "Đã hoàn thành" -> BadmiMintSoft
-            "Đã hủy" -> BadmiDangerLight
+        val badgeBg = when {
+            booking.status == "Đã hoàn thành" -> BadmiMintSoft
+            booking.status == "Đã hủy" -> BadmiDangerLight
+            isPendingCounterOrCheck -> BadmiOrangeLight
             else -> BadmiPrimaryLight
         }
-        val badgeFg = when (booking.status) {
-            "Đã hoàn thành" -> BadmiTextAccent
-            "Đã hủy" -> BadmiDanger
+        val badgeFg = when {
+            booking.status == "Đã hoàn thành" -> BadmiTextAccent
+            booking.status == "Đã hủy" -> BadmiDanger
+            isPendingCounterOrCheck -> BadmiOrange
             else -> BadmiTextAccent
         }
 
@@ -441,7 +457,9 @@ fun BookingDetailQrScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                BadmiOutlinedButton(
+                    text = "Lưu ảnh QR",
+                    leadingIcon = Icons.Default.Download,
                     onClick = {
                         val saved = BadmiShareAndNotifyHelper.saveQrToGallery(
                             context = context,
@@ -454,27 +472,20 @@ fun BookingDetailQrScreen(
                             Toast.LENGTH_SHORT
                         ).show()
                     },
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Lưu ảnh QR", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
+                )
+                BadmiOutlinedButton(
+                    text = "Chia sẻ vé",
+                    leadingIcon = Icons.Default.Share,
                     onClick = { BadmiShareAndNotifyHelper.shareBookingTicket(context, booking) },
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Chia sẻ vé", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                )
             }
             Spacer(modifier = Modifier.height(10.dp))
 
             BadmiOutlinedButton(
                 text = "Xem chỉ đường Google Maps",
+                leadingIcon = Icons.Default.Directions,
                 onClick = {
                     val lat = court?.latitude ?: BadmiLocationHelper.DEFAULT_LAT
                     val lng = court?.longitude ?: BadmiLocationHelper.DEFAULT_LNG
@@ -483,6 +494,11 @@ fun BookingDetailQrScreen(
             )
 
             if (booking.status == "Sắp tới") {
+                val canCancel = BadmiData.getCancelPolicy(booking.id) != CancelPolicy.NOT_ALLOWED
+                val managerProfile = BadmiData.activePartnerManager
+                val canManagerCheckIn = (BadmiData.isPartnerModeActive && (managerProfile?.isSuperAdmin == true || managerProfile?.managedCourtId == booking.courtId)) ||
+                    BadmiData.sampleUser.isManager
+
                 if (canReschedule) {
                     Spacer(modifier = Modifier.height(10.dp))
                     BadmiOutlinedButton(
@@ -491,9 +507,9 @@ fun BookingDetailQrScreen(
                     )
                 }
 
-                if (BadmiData.sampleUser.isManager) {
+                if (canManagerCheckIn) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    BadmiOutlinedButton(
+                    BadmiButton(
                         text = "Xác nhận Check-in giao sân (Chủ sân)",
                         onClick = {
                             BadmiData.completeBooking(booking.id)
@@ -502,13 +518,13 @@ fun BookingDetailQrScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                TextButton(onClick = onCancelClick) {
-                    Text(
-                        text = "Bạn muốn hủy lịch hẹn này?",
-                        color = BadmiDanger,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                if (canCancel) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    BadmiOutlinedButton(
+                        text = "Hủy lịch hẹn này",
+                        borderColor = BadmiDanger,
+                        contentColor = BadmiDangerText,
+                        onClick = onCancelClick
                     )
                 }
             }
@@ -537,7 +553,7 @@ private fun RescheduleBookingDialog(
     val selectedDay = days[dayIdx]
 
     val courtNumbers = remember(court.totalCourts) {
-        (1..court.totalCourts.coerceIn(1, 12)).map { "Sân %02d".format(it) }
+        (1..court.totalCourts.coerceIn(1, 20)).map { "Sân %02d".format(it) }
     }
     var newCourtNum by remember { mutableStateOf(booking.courtNumber) }
     val slots = BadmiData.getTimeSlotsForCourt(court, newCourtNum, selectedDay.dateKey)
@@ -580,7 +596,7 @@ private fun RescheduleBookingDialog(
                         BadmiChip(text = cn, isSelected = newCourtNum == cn, onClick = { newCourtNum = cn })
                     }
                 }
-                slots.filter { it.isAvailable || it.lockedBookingId == booking.id }.forEach { slot ->
+                slots.filter { !it.isPast && (it.isAvailable || it.lockedBookingId == booking.id) }.forEach { slot ->
                     val picked = chosenSlots.contains(slot.time)
                     Row(
                         modifier = Modifier
@@ -599,13 +615,20 @@ private fun RescheduleBookingDialog(
                     ) {
                         Checkbox(checked = picked, onCheckedChange = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(slot.time, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BadmiTextPrimary)
+                        Text(
+                            text = "${slot.time} (${formatCurrency(slot.price)})",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BadmiTextPrimary
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            Button(
+            BadmiCompactButton(
+                text = "Xác nhận đổi (${chosenSlots.size}/${booking.durationHours}h)",
+                enabled = chosenSlots.size == booking.durationHours,
                 onClick = {
                     BadmiData.rescheduleBooking(
                         bookingId = booking.id,
@@ -620,11 +643,8 @@ private fun RescheduleBookingDialog(
                         Toast.makeText(context, err.message ?: "Không thể đổi lịch", Toast.LENGTH_LONG).show()
                     }
                 },
-                enabled = chosenSlots.size == booking.durationHours,
-                colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-            ) {
-                Text("Xác nhận đổi (${chosenSlots.size}/${booking.durationHours}h)")
-            }
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Hủy") }
@@ -710,13 +730,13 @@ fun CancelBookingDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirmCancel(selectedReason) },
+            BadmiCompactButton(
+                text = "Xác nhận hủy lịch",
                 enabled = policy != CancelPolicy.NOT_ALLOWED,
-                colors = ButtonDefaults.buttonColors(containerColor = BadmiDanger)
-            ) {
-                Text("Xác nhận hủy lịch", color = Color.White)
-            }
+                containerColor = BadmiDanger,
+                onClick = { onConfirmCancel(selectedReason) },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {

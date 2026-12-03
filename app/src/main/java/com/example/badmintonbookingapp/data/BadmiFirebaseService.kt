@@ -967,6 +967,7 @@ object BadmiFirebaseService {
         "message" to m.message,
         "timeText" to m.timeText,
         "createdAtMillis" to m.createdAtMillis,
+        "imageUri" to m.imageUri,
     )
 
     private fun mapToMatchMessage(id: String, d: Map<String, Any>) = MatchMessage(
@@ -977,6 +978,7 @@ object BadmiFirebaseService {
         message = d["message"] as? String ?: "",
         timeText = d["timeText"] as? String ?: "",
         createdAtMillis = (d["createdAtMillis"] as? Number)?.toLong() ?: 0L,
+        imageUri = d["imageUri"] as? String ?: "",
     )
 
     private fun voucherToMap(v: VoucherItem) = hashMapOf(

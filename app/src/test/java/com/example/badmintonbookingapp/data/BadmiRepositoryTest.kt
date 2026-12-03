@@ -532,4 +532,141 @@ class BadmiRepositoryTest {
         val voted = BadmiData.sampleMatches.first { it.id == match.id }.activePoll!!
         assertTrue(voted.options.first().voterIds.contains(BadmiData.sampleUser.id))
     }
+
+    @Test
+    fun testChatImageMessageAndGuestBookingsIsolation() {
+        BadmiData.logout()
+        assertFalse(BadmiData.isLoggedIn)
+        assertTrue(BadmiData.getFilteredBookings(status = "Sắp tới").isEmpty())
+
+        assertTrue(BadmiData.login("0908 190 228", "123456").isSuccess)
+        assertTrue(BadmiData.getFilteredBookings(status = "Sắp tới").isNotEmpty())
+
+        val msg = BadmiData.sendMatchImageMessage("match_1", "data:image/jpeg;base64,/9j/4AAQ", "Ảnh sân mới")
+        assertNotNull(msg)
+        assertEquals("data:image/jpeg;base64,/9j/4AAQ", msg!!.imageUri)
+        val loaded = BadmiData.getMessagesForMatch("match_1")
+        assertTrue(loaded.any { it.id == msg.id && it.imageUri == "data:image/jpeg;base64,/9j/4AAQ" })
+    }
+
+    @Test
+    fun testReschedulePriceRecalculationCancelUnlinksMatchAndCounterLimit() = runBlocking {
+        assertTrue(BadmiData.login("0908 190 228", "123456").isSuccess)
+        val court = BadmiData.sampleCourts.first()
+
+        // Đặt 1 khung giờ sáng (rẻ hơn giờ vàng), rồi đổi sang giờ vàng -> giá cập nhật tăng lên
+        BadmiData.prepareBookingDraft(
+            court = court,
+            courtNumber = "Sân 01",
+            dateLabel = "Ngày mai",
+            dateKey = "2027-12-01",
+            selectedSlots = listOf("07:00 - 08:00"),
+            rawAmount = court.pricePerHour - 15000
+        )
+        val bk1 = BadmiData.confirmDraftBookingAtomic("Thanh toán tại quầy lễ tân sân").getOrThrow()
+        val rescheduled = BadmiData.rescheduleBooking(
+            bk1.id,
+            "Sân 01",
+            "Ngày mai",
+            "2027-12-01",
+            listOf("18:00 - 19:00")
+        ).getOrThrow()
+        assertEquals(court.peakPricePerHour, rescheduled.totalPrice)
+
+        // Tạo kèo liên kết với vé bk1 -> hủy vé bk1 phải tự gỡ cờ Đã đặt sân của kèo
+        val m = BadmiData.createMatch(
+            title = "Kèo test hủy sân liên kết",
+            courtName = bk1.courtName,
+            address = bk1.address,
+            date = bk1.date,
+            time = "18:00 - 19:00",
+            courtId = bk1.courtId,
+            dateKey = bk1.dateKey,
+            linkedBookingId = bk1.id
+        )
+        assertTrue(m.hasVerifiedCourtBooking)
+        assertTrue(BadmiData.cancelBooking(bk1.id, "Bận việc", byManager = false))
+        val updatedMatch = BadmiData.sampleMatches.first { it.id == m.id }
+        assertFalse(updatedMatch.hasVerifiedCourtBooking)
+
+        // Giới hạn tối đa 2 đơn giữ chỗ Thanh toán tại quầy
+        val dateKey2 = "2027-12-02"
+        BadmiData.prepareBookingDraft(court, "Sân 01", "2027-12-02", dateKey2, listOf("08:00 - 09:00"), court.pricePerHour)
+        assertTrue(BadmiData.confirmDraftBookingAtomic("Thanh toán tại quầy lễ tân sân").isSuccess)
+        BadmiData.prepareBookingDraft(court, "Sân 02", "2027-12-02", dateKey2, listOf("09:00 - 10:00"), court.pricePerHour)
+        assertTrue(BadmiData.confirmDraftBookingAtomic("Thanh toán tại quầy lễ tân sân").isSuccess)
+        BadmiData.prepareBookingDraft(court, "Sân 03", "2027-12-02", dateKey2, listOf("10:00 - 11:00"), court.pricePerHour)
+        assertTrue(BadmiData.confirmDraftBookingAtomic("Thanh toán tại quầy lễ tân sân").isFailure)
+    }
+
+    @Test
+    fun testSearchSuggestionsAccentInsensitiveAndOutOfRegionGpsFallback() {
+        // Mô phỏng GPS emulator ở California (cách TP.HCM > 12.000 km) -> searchCourts không được trả về 0 sân
+        BadmiData.repository.updateUserLocation(
+            UserLocationState(latitude = 37.422, longitude = -122.084, isRealGps = true, statusLabel = "California")
+        )
+        val all = BadmiData.searchCourts(CourtFilterCriteria())
+        assertEquals(10, all.size)
+
+        // Tìm kiếm không dấu theo quận và dụng cụ tại quầy
+        val btResults = BadmiData.searchCourts(CourtFilterCriteria(query = "binh thanh"))
+        assertTrue(btResults.isNotEmpty())
+        assertTrue(btResults.all { it.district.equals("Bình Thạnh", ignoreCase = true) })
+
+        val gearResults = BadmiData.searchCourts(CourtFilterCriteria(query = "vot"))
+        assertTrue(gearResults.isNotEmpty())
+
+        // Gợi ý từ khóa khi gõ chữ
+        val hintsDefault = BadmiData.getSearchSuggestions("")
+        assertTrue(hintsDefault.isNotEmpty())
+        val hintsTyped = BadmiData.getSearchSuggestions("binh")
+        assertTrue(hintsTyped.any { it.contains("Bình Thạnh", ignoreCase = true) })
+    }
+
+    @Test
+    fun testVoucherClearExpiryAndWaitlistAutoPromotion() {
+        assertTrue(BadmiData.login("0908 190 228", "123456").isSuccess)
+        val court = BadmiData.sampleCourts.first()
+        BadmiData.prepareBookingDraft(court, "Sân 01", "2027-12-03", "2027-12-03", listOf("18:00 - 19:00", "19:00 - 20:00"), 240000)
+        // Bỏ chọn voucher không được tự áp lại khi đổi số lượng dụng cụ
+        BadmiData.applyVoucherToDraft(null)
+        val srv = court.services.first()
+        BadmiData.updateBookingDraftServiceQuantity(srv.id, 1)
+        assertNull(BadmiData.currentBookingDraft.voucherCode)
+        assertEquals(0, BadmiData.currentBookingDraft.discountAmount)
+
+        // Voucher hết hạn bị từ chối
+        val expiredVoucher = com.example.badmintonbookingapp.model.VoucherItem(
+            code = "EXPIRED10",
+            title = "Hết hạn",
+            discountText = "10K",
+            discountAmount = 10000,
+            minSpend = 50000,
+            expiryDate = "01/01/2020",
+            remainingUses = 2
+        )
+        assertFalse(expiredVoucher.isValidFor(200000, "BOOKING"))
+
+        // Tiền cọc 30% không bao giờ vượt quá finalAmount
+        val tinyDraft = com.example.badmintonbookingapp.model.BookingDraft(finalAmount = 5000)
+        assertEquals(5000, tinyDraft.depositAmount)
+
+        // Tự động đôn người trong waitlist khi có người rời phòng
+        val match = BadmiData.sampleMatches.first { it.id == "match_1" } // 3/4 người
+        assertTrue(BadmiData.joinMatch("match_1")) // đủ 4/4 người
+
+        assertTrue(BadmiData.startRegistration("Khách Waitlist", "0933111222", "123456").isSuccess)
+        assertTrue(BadmiData.verifyOtp(BadmiData.currentOtpCode).isSuccess)
+        BadmiData.completeOnboarding("Trung bình+")
+        val waitUserId = BadmiData.sampleUser.id
+        assertTrue(BadmiData.requestJoinOrWaitlistMatch(match.id).isSuccess)
+        assertTrue(BadmiData.sampleMatches.first { it.id == match.id }.waitlistIds.contains(waitUserId))
+
+        // Minh rời phòng -> Khách Waitlist tự động được đôn vào
+        assertTrue(BadmiData.login("0908 190 228", "123456").isSuccess)
+        assertTrue(BadmiData.leaveMatch(match.id))
+        val promoted = BadmiData.sampleMatches.first { it.id == match.id }
+        assertTrue(promoted.isJoinedBy(waitUserId))
+        assertFalse(promoted.waitlistIds.contains(waitUserId))
+    }
 }

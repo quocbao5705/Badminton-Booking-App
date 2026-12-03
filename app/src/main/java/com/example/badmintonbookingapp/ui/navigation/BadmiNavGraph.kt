@@ -2,7 +2,11 @@ package com.example.badmintonbookingapp.ui.navigation
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -14,10 +18,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
@@ -136,46 +144,101 @@ fun BadmiAppScaffold(
     Scaffold(
         bottomBar = {
             if (isBottomBarVisible) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = BadmiBorder, thickness = 0.8.dp)
-                    NavigationBar(
-                        containerColor = BadmiSurface,
-                        tonalElevation = 6.dp
+                val navShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                Surface(
+                    color = BadmiSurface,
+                    shape = navShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = navShape,
+                            ambientColor = BadmiPrimaryDark.copy(alpha = 0.14f),
+                            spotColor = BadmiPrimaryDark.copy(alpha = 0.18f)
+                        )
+                        .border(1.dp, BadmiBorderLight, navShape)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceAround,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         bottomNavItems.forEach { screen ->
                             val selected = currentRoute == screen.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (currentRoute != screen.route) {
-                                        navController.navigate(screen.route) {
-                                            popUpTo(Screen.Home.route) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
+                            val (interactionSource, isPressed) = rememberTactilePressState()
+                            val scale = tactileScale(isPressed, pressedScale = 0.93f)
+                            val pillShape = RoundedCornerShape(16.dp)
+                            val activeElevation by animateDpAsState(
+                                targetValue = if (selected) 4.dp else 0.dp,
+                                label = "navItemElev"
+                            )
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
                                     }
-                                },
-                                icon = {
+                                    .clip(pillShape)
+                                    .clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                        onClick = {
+                                            if (currentRoute != screen.route) {
+                                                navController.navigate(screen.route) {
+                                                    popUpTo(Screen.Home.route) { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            }
+                                        }
+                                    )
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .then(
+                                            if (selected) {
+                                                Modifier
+                                                    .shadow(
+                                                        elevation = activeElevation,
+                                                        shape = pillShape,
+                                                        ambientColor = BadmiPrimary.copy(alpha = 0.42f),
+                                                        spotColor = BadmiPrimary.copy(alpha = 0.46f)
+                                                    )
+                                                    .background(badmiVerticalButtonBrush(BadmiPrimary), pillShape)
+                                                    .border(0.8.dp, Color.White.copy(alpha = 0.30f), pillShape)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     screen.icon?.let {
                                         Icon(
                                             imageVector = it,
                                             contentDescription = screen.title,
-                                            tint = if (selected) BadmiPrimary else BadmiTextMuted
+                                            tint = if (selected) Color.White else BadmiTextMuted,
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
-                                },
-                                label = {
-                                    Text(
-                                        text = screen.title,
-                                        color = if (selected) BadmiPrimary else BadmiTextMuted,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    indicatorColor = BadmiPrimaryLight
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = screen.title,
+                                    color = if (selected) BadmiPrimaryText else BadmiTextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            )
+                            }
                         }
                     }
                 }
@@ -183,25 +246,24 @@ fun BadmiAppScaffold(
         },
         floatingActionButton = {
             if (showDemoFab) {
-                FloatingActionButton(
+                BadmiTactileIconButton(
+                    icon = Icons.Default.DashboardCustomize,
+                    contentDescription = "Figma Screens Menu",
                     onClick = { showScreenExplorerSheet = true },
+                    size = 48.dp,
+                    iconSize = 23.dp,
                     containerColor = BadmiPrimaryDark,
                     contentColor = Color.White,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .padding(bottom = if (isBottomBarVisible) 60.dp else 0.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DashboardCustomize,
-                        contentDescription = "Figma Screens Menu",
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
+                    isFilledGradient = true
+                )
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+        Box(
+            modifier = Modifier
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+        ) {
             BadmiNavHost(
                 navController = navController,
                 viewModel = viewModel,
@@ -394,7 +456,12 @@ fun BadmiNavHost(
             CourtDetailScreen(
                 courtId = courtId,
                 onBackClick = { navController.popBackStack() },
-                onBookSlotClick = { navController.navigate(Screen.CourtBookingSlot.createRoute(courtId)) }
+                onBookSlotClick = { navController.navigate(Screen.CourtBookingSlot.createRoute(courtId)) },
+                onRequireLogin = {
+                    pendingPostLoginRoute = Screen.CourtDetail.createRoute(courtId)
+                    Toast.makeText(context, "Vui lòng đăng nhập để lưu yêu thích hoặc đánh giá sân", Toast.LENGTH_SHORT).show()
+                    navController.navigate(Screen.Login.route)
+                }
             )
         }
 
@@ -525,7 +592,12 @@ fun BadmiNavHost(
                 onBackClick = { navController.popBackStack() },
                 onJoinClick = { navController.navigate(Screen.MatchWaitingRoom.createRoute(matchId)) },
                 onGoToWaitingRoom = { navController.navigate(Screen.MatchWaitingRoom.createRoute(matchId)) },
-                onRateMatch = { navController.navigate(Screen.MatchRating.createRoute(matchId)) }
+                onRateMatch = { navController.navigate(Screen.MatchRating.createRoute(matchId)) },
+                onRequireLogin = {
+                    pendingPostLoginRoute = Screen.MatchDetail.createRoute(matchId)
+                    Toast.makeText(context, "Vui lòng đăng nhập để tham gia kèo đấu", Toast.LENGTH_SHORT).show()
+                    navController.navigate(Screen.Login.route)
+                }
             )
         }
 
@@ -609,11 +681,23 @@ fun BadmiNavHost(
         }
 
         composable(Screen.Vouchers.route) {
-            VouchersScreen(onBackClick = { navController.popBackStack() })
+            VouchersScreen(
+                onBackClick = { navController.popBackStack() },
+                onNavigateToLogin = {
+                    pendingPostLoginRoute = Screen.Vouchers.route
+                    navController.navigate(Screen.Login.route)
+                }
+            )
         }
 
         composable(Screen.Notifications.route) {
-            NotificationsScreen(onBackClick = { navController.popBackStack() })
+            NotificationsScreen(
+                onBackClick = { navController.popBackStack() },
+                onNavigateToLogin = {
+                    pendingPostLoginRoute = Screen.Notifications.route
+                    navController.navigate(Screen.Login.route)
+                }
+            )
         }
 
         composable(Screen.Settings.route) {
@@ -624,6 +708,7 @@ fun BadmiNavHost(
                     navController.navigate(Screen.Home.route) {
                         popUpTo(0) { inclusive = true }
                     }
+                    navController.navigate(Screen.Login.route)
                 }
             )
         }
@@ -642,8 +727,13 @@ fun BadmiNavHost(
                     val resumeRoute = pendingPostLoginRoute
                     pendingPostLoginRoute = null
                     if (resumeRoute != null) {
+                        val prevTemplate = navController.previousBackStackEntry?.destination?.route
+                        val isSameDetailScreen = (prevTemplate == Screen.CourtDetail.route && resumeRoute.startsWith("court_detail/")) ||
+                            (prevTemplate == Screen.MatchDetail.route && resumeRoute.startsWith("match_detail/"))
                         navController.popBackStack()
-                        navController.navigate(resumeRoute)
+                        if (!isSameDetailScreen) {
+                            navController.navigate(resumeRoute) { launchSingleTop = true }
+                        }
                     } else if (viewModel.currentUser.isManager) {
                         navController.navigate(Screen.Home.route) {
                             popUpTo(0) { inclusive = true }
@@ -658,7 +748,11 @@ fun BadmiNavHost(
                 onNavigateToRegister = { navController.navigate(Screen.Register.route) },
                 onBackClick = {
                     pendingPostLoginRoute = null
-                    navController.popBackStack()
+                    if (!navController.popBackStack()) {
+                        navController.navigate(Screen.Home.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    }
                 }
             )
         }
@@ -672,7 +766,11 @@ fun BadmiNavHost(
 
         composable(Screen.Otp.route) {
             OtpScreen(
-                onVerifySuccess = { navController.navigate(Screen.SkillAssessment.route) },
+                onVerifySuccess = {
+                    navController.navigate(Screen.SkillAssessment.route) {
+                        popUpTo(Screen.Login.route) { inclusive = false }
+                    }
+                },
                 onBackClick = { navController.popBackStack() }
             )
         }

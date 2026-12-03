@@ -5,14 +5,21 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -20,10 +27,12 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -32,6 +41,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlin.math.PI
 import kotlin.math.cos
@@ -70,8 +81,50 @@ fun BadmiResImage(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val context = LocalContext.current
+    val decodedBitmap = remember(resName) {
+        when {
+            resName.startsWith("data:image") -> {
+                runCatching {
+                    val base64Part = resName.substringAfter("base64,", "")
+                    if (base64Part.isNotBlank()) {
+                        val bytes = android.util.Base64.decode(base64Part, android.util.Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } else null
+                }.getOrNull()
+            }
+            resName.startsWith("/") -> {
+                runCatching {
+                    val f = File(resName)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                }.getOrNull()
+            }
+            resName.startsWith("file:") -> {
+                runCatching {
+                    val path = Uri.parse(resName).path
+                    if (!path.isNullOrBlank()) BitmapFactory.decodeFile(path) else null
+                }.getOrNull()
+            }
+            resName.startsWith("content:") -> {
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(resName))?.use {
+                        BitmapFactory.decodeStream(it)
+                    }
+                }.getOrNull()
+            }
+            else -> null
+        }
+    }
+    if (decodedBitmap != null) {
+        Image(
+            bitmap = decodedBitmap.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+        return
+    }
     val resId = remember(resName) {
-        if (resName.isBlank()) 0
+        if (resName.isBlank() || resName.contains("/") || resName.contains(":")) 0
         else context.resources.getIdentifier(resName, "drawable", context.packageName)
     }
     if (resId != 0) {
@@ -141,6 +194,36 @@ fun BadmiQrCodeView(
     }
 }
 
+@Composable
+fun rememberTactilePressState(): Pair<MutableInteractionSource, Boolean> {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    return interactionSource to isPressed
+}
+
+@Composable
+fun tactileScale(isPressed: Boolean, pressedScale: Float = 0.965f): Float {
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "tactileScale"
+    )
+    return scale
+}
+
+fun badmiVerticalButtonBrush(baseColor: Color, enabled: Boolean = true): Brush {
+    if (!enabled) {
+        val muted = baseColor.copy(alpha = 0.42f)
+        return Brush.verticalGradient(listOf(muted, muted))
+    }
+    val top = lerp(baseColor, Color.White, 0.14f)
+    val bottom = lerp(baseColor, Color.Black, 0.14f)
+    return Brush.verticalGradient(listOf(top, baseColor, bottom))
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BadmiTopBar(
@@ -152,7 +235,7 @@ fun BadmiTopBar(
 ) {
     TopAppBar(
         title = {
-            Column {
+            Column(modifier = Modifier.padding(start = if (showBack) 4.dp else 0.dp)) {
                 Text(
                     text = title,
                     fontWeight = FontWeight.Bold,
@@ -174,13 +257,13 @@ fun BadmiTopBar(
         },
         navigationIcon = {
             if (showBack) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Quay lại",
-                        tint = BadmiTextPrimary
-                    )
-                }
+                BadmiTactileIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Quay lại",
+                    onClick = onBackClick,
+                    size = 38.dp,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
             }
         },
         actions = actions,
@@ -197,24 +280,58 @@ fun BadmiButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
     containerColor: Color = BadmiPrimary,
     contentColor: Color = BadmiTextWhite
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed && enabled, pressedScale = 0.97f)
+    val elevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 0.dp
+            isPressed -> 1.dp
+            else -> 6.dp
+        },
+        label = "btnElev"
+    )
+    val shape = RoundedCornerShape(15.dp)
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp),
-        shape = RoundedCornerShape(25.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = containerColor,
-            contentColor = contentColor,
-            disabledContainerColor = containerColor.copy(alpha = 0.45f),
-            disabledContentColor = contentColor.copy(alpha = 0.72f)
-        ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp)
+            .heightIn(min = 50.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = containerColor.copy(alpha = 0.45f),
+                spotColor = containerColor.copy(alpha = 0.50f)
+            )
+            .clip(shape)
+            .background(badmiVerticalButtonBrush(containerColor, enabled), shape)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (enabled) 0.34f else 0.12f),
+                        Color.Black.copy(alpha = if (enabled) 0.10f else 0.04f)
+                    )
+                ),
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White),
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        contentAlignment = Alignment.Center
     ) {
+        val fg = if (enabled) contentColor else contentColor.copy(alpha = 0.78f)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
@@ -223,17 +340,29 @@ fun BadmiButton(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
+                    tint = fg,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Text(
                 text = text,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = fg,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.15.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (trailingIcon != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
         }
     }
 }
@@ -244,31 +373,330 @@ fun BadmiOutlinedButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
     borderColor: Color = BadmiPrimaryText,
     contentColor: Color = BadmiPrimaryText
 ) {
-    OutlinedButton(
-        onClick = onClick,
-        enabled = enabled,
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed && enabled, pressedScale = 0.97f)
+    val elevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 0.dp
+            isPressed -> 0.5.dp
+            else -> 2.5.dp
+        },
+        label = "outBtnElev"
+    )
+    val shape = RoundedCornerShape(15.dp)
+    val surfaceTop = if (enabled) BadmiSurface else BadmiSurfaceVariant.copy(alpha = 0.5f)
+    val surfaceBottom = if (enabled) lerp(BadmiSurface, BadmiSurfaceVariant, 0.55f) else BadmiSurfaceVariant.copy(alpha = 0.45f)
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp),
-        shape = RoundedCornerShape(25.dp),
-        border = androidx.compose.foundation.BorderStroke(
-            1.2.dp,
-            if (enabled) borderColor else borderColor.copy(alpha = 0.4f)
-        ),
-        colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = contentColor,
-            disabledContentColor = contentColor.copy(alpha = 0.45f)
-        )
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = BadmiTextPrimary.copy(alpha = 0.08f),
+                spotColor = BadmiTextPrimary.copy(alpha = 0.12f)
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)), shape)
+            .border(
+                width = 1.2.dp,
+                color = if (enabled) borderColor.copy(alpha = 0.65f) else borderColor.copy(alpha = 0.28f),
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = borderColor),
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+        val fg = if (enabled) contentColor else contentColor.copy(alpha = 0.45f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+            }
+            Text(
+                text = text,
+                color = fg,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun BadmiCompactButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    trailingIcon: ImageVector? = null,
+    containerColor: Color = BadmiPrimary,
+    contentColor: Color = BadmiTextWhite,
+    cornerRadius: Dp = 12.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+) {
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed && enabled, pressedScale = 0.95f)
+    val elevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 0.dp
+            isPressed -> 1.dp
+            else -> 4.dp
+        },
+        label = "compactBtnElev"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = containerColor.copy(alpha = 0.42f),
+                spotColor = containerColor.copy(alpha = 0.48f)
+            )
+            .clip(shape)
+            .background(badmiVerticalButtonBrush(containerColor, enabled), shape)
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (enabled) 0.34f else 0.12f),
+                        Color.Black.copy(alpha = if (enabled) 0.10f else 0.04f)
+                    )
+                ),
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = Color.White),
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        val fg = if (enabled) contentColor else contentColor.copy(alpha = 0.72f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+            }
+            Text(
+                text = text,
+                color = fg,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (trailingIcon != null) {
+                Spacer(modifier = Modifier.width(5.dp))
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun BadmiCompactOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: ImageVector? = null,
+    borderColor: Color = BadmiBorder,
+    contentColor: Color = BadmiPrimaryText,
+    cornerRadius: Dp = 12.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+) {
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed && enabled, pressedScale = 0.95f)
+    val elevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 0.dp
+            isPressed -> 0.5.dp
+            else -> 2.dp
+        },
+        label = "compactOutElev"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = BadmiTextPrimary.copy(alpha = 0.08f),
+                spotColor = BadmiTextPrimary.copy(alpha = 0.12f)
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        if (enabled) BadmiSurface else BadmiSurfaceVariant.copy(alpha = 0.5f),
+                        if (enabled) lerp(BadmiSurface, BadmiSurfaceVariant, 0.55f) else BadmiSurfaceVariant.copy(alpha = 0.4f)
+                    )
+                ),
+                shape
+            )
+            .border(
+                width = 1.dp,
+                color = if (enabled) borderColor else borderColor.copy(alpha = 0.35f),
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = contentColor),
+                enabled = enabled,
+                onClick = onClick
+            )
+            .padding(contentPadding),
+        contentAlignment = Alignment.Center
+    ) {
+        val fg = if (enabled) contentColor else contentColor.copy(alpha = 0.45f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+            }
+            Text(
+                text = text,
+                color = fg,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun BadmiTactileIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp,
+    containerColor: Color = BadmiSurface,
+    contentColor: Color = BadmiTextPrimary,
+    borderColor: Color = BadmiBorderLight,
+    shape: androidx.compose.ui.graphics.Shape = CircleShape,
+    isFilledGradient: Boolean = false,
+) {
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed && enabled, pressedScale = 0.92f)
+    val elevation by animateDpAsState(
+        targetValue = when {
+            !enabled -> 0.dp
+            isPressed -> 1.dp
+            isFilledGradient -> 5.dp
+            else -> 3.dp
+        },
+        label = "iconBtnElev"
+    )
+    val bgBrush = if (isFilledGradient) {
+        badmiVerticalButtonBrush(containerColor, enabled)
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                containerColor,
+                lerp(containerColor, BadmiSurfaceVariant, 0.5f)
+            )
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = if (isFilledGradient) containerColor.copy(alpha = 0.4f) else BadmiTextPrimary.copy(alpha = 0.12f),
+                spotColor = if (isFilledGradient) containerColor.copy(alpha = 0.45f) else BadmiTextPrimary.copy(alpha = 0.16f)
+            )
+            .clip(shape)
+            .background(bgBrush, shape)
+            .border(
+                width = 1.dp,
+                color = if (isFilledGradient) Color.White.copy(alpha = 0.25f) else borderColor,
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = if (isFilledGradient) Color.White else contentColor),
+                enabled = enabled,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) contentColor else contentColor.copy(alpha = 0.4f),
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -406,7 +834,7 @@ fun BadmiSkillRadarChart(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(188.dp),
+            modifier = Modifier.size(168.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -489,23 +917,38 @@ fun BadmiCard(
     accentBorderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val cardModifier = if (onClick != null) {
-        modifier.clickable { onClick() }
-    } else {
-        modifier
-    }
     val shape = RoundedCornerShape(16.dp)
     val borderColor = if (isSelected) BadmiPrimary else BadmiBorderLight
     val borderWidth = if (isSelected) 1.6.dp else 1.dp
     val containerColor = if (isSelected) BadmiPrimaryLight.copy(alpha = 0.55f) else BadmiSurface
+    val cardModifier = if (onClick != null) {
+        modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isSelected) 6.dp else 3.dp,
+                shape = shape,
+                ambientColor = if (isSelected) BadmiPrimary.copy(alpha = 0.25f) else BadmiTextPrimary.copy(alpha = 0.08f),
+                spotColor = if (isSelected) BadmiPrimary.copy(alpha = 0.30f) else BadmiTextPrimary.copy(alpha = 0.12f)
+            )
+            .clip(shape)
+            .clickable { onClick() }
+    } else {
+        modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (isSelected) 5.dp else 2.5.dp,
+                shape = shape,
+                ambientColor = BadmiTextPrimary.copy(alpha = 0.07f),
+                spotColor = BadmiTextPrimary.copy(alpha = 0.10f)
+            )
+            .clip(shape)
+    }
 
     Card(
-        modifier = cardModifier
-            .fillMaxWidth()
-            .border(borderWidth, borderColor, shape),
+        modifier = cardModifier.border(borderWidth, borderColor, shape),
         shape = shape,
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 1.5.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         if (accentBorderColor != null) {
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -539,16 +982,51 @@ fun BadmiChip(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null
 ) {
-    Surface(
+    val (interactionSource, isPressed) = rememberTactilePressState()
+    val scale = tactileScale(isPressed, pressedScale = 0.95f)
+    val elevation by animateDpAsState(
+        targetValue = when {
+            isPressed -> 1.dp
+            isSelected -> 4.dp
+            else -> 2.dp
+        },
+        label = "chipElev"
+    )
+    val shape = RoundedCornerShape(13.dp)
+    val bgBrush = if (isSelected) {
+        badmiVerticalButtonBrush(BadmiPrimary, enabled = true)
+    } else {
+        Brush.verticalGradient(listOf(BadmiSurface, lerp(BadmiSurface, BadmiSurfaceVariant, 0.45f)))
+    }
+
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .clickable { onClick() },
-        color = if (isSelected) BadmiPrimary else BadmiSurface,
-        shape = RoundedCornerShape(20.dp),
-        border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, BadmiBorder)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                ambientColor = if (isSelected) BadmiPrimary.copy(alpha = 0.4f) else BadmiTextPrimary.copy(alpha = 0.08f),
+                spotColor = if (isSelected) BadmiPrimary.copy(alpha = 0.45f) else BadmiTextPrimary.copy(alpha = 0.10f)
+            )
+            .clip(shape)
+            .background(bgBrush, shape)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) Color.White.copy(alpha = 0.25f) else BadmiBorder,
+                shape = shape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = if (isSelected) Color.White else BadmiPrimary),
+                onClick = onClick
+            )
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -557,15 +1035,16 @@ fun BadmiChip(
                     imageVector = icon,
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
-                    tint = if (isSelected) BadmiTextWhite else BadmiTextSecondary
+                    tint = if (isSelected) BadmiTextWhite else BadmiPrimary
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
             Text(
                 text = text,
-                color = if (isSelected) BadmiTextWhite else BadmiTextSecondary,
-                fontSize = 13.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isSelected) BadmiTextWhite else BadmiTextPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                letterSpacing = 0.1.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -600,72 +1079,82 @@ fun BadmiSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     placeholder: String = "Tìm sân, bạn chơi, khu vực...",
-    onFilterClick: (() -> Unit)? = null
+    onFilterClick: (() -> Unit)? = null,
+    onSearchSubmit: (() -> Unit)? = null
 ) {
-    Row(
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        color = BadmiSurface,
+        shape = shape,
+        shadowElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .background(BadmiSurface, RoundedCornerShape(26.dp))
-            .border(1.dp, BadmiBorder, RoundedCornerShape(26.dp))
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .heightIn(min = 52.dp)
+            .border(1.dp, BadmiBorder, shape)
     ) {
-        Icon(
-            imageVector = Icons.Default.Search,
-            contentDescription = "Tìm kiếm",
-            tint = BadmiTextMuted,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            if (query.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    color = BadmiTextMuted,
-                    fontSize = 14.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            androidx.compose.foundation.text.BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                cursorBrush = SolidColor(BadmiPrimaryText),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                textStyle = androidx.compose.ui.text.TextStyle(
-                    fontSize = 14.sp,
-                    color = BadmiTextPrimary
-                ),
-                modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = "Tìm kiếm",
+                tint = BadmiPrimary,
+                modifier = Modifier.size(20.dp)
             )
-        }
-        if (query.isNotEmpty()) {
-            IconButton(
-                onClick = { onQueryChange("") },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Xóa tìm kiếm",
-                    tint = BadmiTextMuted,
-                    modifier = Modifier.size(16.dp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = BadmiTextMuted,
+                        fontSize = 13.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                androidx.compose.foundation.text.BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(BadmiPrimaryText),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { onSearchSubmit?.invoke() }
+                    ),
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 14.sp,
+                        color = BadmiTextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
-        if (onFilterClick != null) {
-            IconButton(
-                onClick = onFilterClick,
-                modifier = Modifier
-                    .size(34.dp)
-                    .background(BadmiPrimaryLight, CircleShape)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Tune,
+            if (query.isNotEmpty()) {
+                BadmiTactileIconButton(
+                    icon = Icons.Default.Close,
+                    contentDescription = "Xóa tìm kiếm",
+                    onClick = { onQueryChange("") },
+                    size = 32.dp,
+                    iconSize = 15.dp,
+                    containerColor = BadmiSurfaceVariant,
+                    contentColor = BadmiTextSecondary,
+                    borderColor = BadmiBorderLight
+                )
+            }
+            if (onFilterClick != null) {
+                Spacer(modifier = Modifier.width(6.dp))
+                BadmiTactileIconButton(
+                    icon = Icons.Default.Tune,
                     contentDescription = "Bộ lọc",
-                    tint = BadmiTextAccent,
-                    modifier = Modifier.size(18.dp)
+                    onClick = onFilterClick,
+                    size = 38.dp,
+                    iconSize = 18.dp,
+                    containerColor = BadmiPrimaryLight,
+                    contentColor = BadmiTextAccent,
+                    borderColor = BadmiPrimary.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(11.dp)
                 )
             }
         }

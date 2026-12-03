@@ -1,6 +1,7 @@
 package com.example.badmintonbookingapp.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,13 +11,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -44,7 +50,7 @@ fun CourtBookingSlotScreen(
     }
     val days = remember { BadmiDateUtils.getUpcomingDays(7) }
 
-    val courtCount = court.totalCourts.coerceIn(1, 12)
+    val courtCount = court.totalCourts.coerceIn(1, 20)
     val courtNumbers = remember(courtCount) {
         (1..courtCount).map { "Sân %02d".format(it) }
     }
@@ -110,7 +116,10 @@ fun CourtBookingSlotScreen(
                         )
                     }
 
-                    Button(
+                    BadmiCompactButton(
+                        text = "Tiếp tục đặt sân",
+                        trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
+                        enabled = selectedSlots.isNotEmpty(),
                         onClick = {
                             if (selectedSlots.isNotEmpty()) {
                                 BadmiData.prepareBookingDraft(
@@ -125,22 +134,9 @@ fun CourtBookingSlotScreen(
                                 onProceedToSummary()
                             }
                         },
-                        enabled = selectedSlots.isNotEmpty(),
-                        shape = RoundedCornerShape(25.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BadmiPrimary,
-                            contentColor = BadmiTextWhite
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .padding(start = 16.dp)
-                    ) {
-                        Text(
-                            text = "Tiếp tục đặt sân →",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        cornerRadius = 14.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                    )
                 }
             }
         }
@@ -212,24 +208,42 @@ fun CourtBookingSlotScreen(
             ) {
                 days.forEachIndexed { index, dayOpt ->
                     val isSelected = selectedDayIndex == index
+                    val (dInt, dPressed) = rememberTactilePressState()
+                    val dScale = tactileScale(dPressed, 0.94f)
+                    val dElev by animateDpAsState(if (dPressed) 1.dp else if (isSelected) 5.dp else 2.dp, label = "dElev")
+                    val dShape = RoundedCornerShape(16.dp)
                     Column(
                         modifier = Modifier
-                            .width(60.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isSelected) BadmiPrimary else BadmiSurface)
+                            .width(62.dp)
+                            .graphicsLayer { scaleX = dScale; scaleY = dScale }
+                            .shadow(
+                                elevation = dElev,
+                                shape = dShape,
+                                ambientColor = if (isSelected) BadmiPrimary.copy(alpha = 0.4f) else BadmiTextPrimary.copy(alpha = 0.08f)
+                            )
+                            .clip(dShape)
+                            .background(
+                                if (isSelected) badmiVerticalButtonBrush(BadmiPrimary)
+                                else Brush.verticalGradient(listOf(BadmiSurface, lerp(BadmiSurface, BadmiSurfaceVariant, 0.5f))),
+                                dShape
+                            )
                             .border(
                                 1.dp,
-                                if (isSelected) BadmiPrimary else BadmiBorder,
-                                RoundedCornerShape(16.dp)
+                                if (isSelected) Color.White.copy(alpha = 0.3f) else BadmiBorder,
+                                dShape
                             )
-                            .clickable { selectedDayIndex = index }
+                            .clickable(
+                                interactionSource = dInt,
+                                indication = ripple(color = if (isSelected) Color.White else BadmiPrimary),
+                                onClick = { selectedDayIndex = index }
+                            )
                             .padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
                             text = dayOpt.dayOfWeek,
                             fontSize = 12.sp,
-                            color = if (isSelected) BadmiTextWhite.copy(alpha = 0.85f) else if (dayOpt.isWeekend) BadmiOrange else BadmiTextSecondary
+                            color = if (isSelected) BadmiTextWhite.copy(alpha = 0.88f) else if (dayOpt.isWeekend) BadmiOrange else BadmiTextSecondary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -288,37 +302,56 @@ fun CourtBookingSlotScreen(
                     ) {
                         rowCourts.forEach { cNum ->
                             val isSel = selectedCourtNum == cNum
+                            val (cInt, cPressed) = rememberTactilePressState()
+                            val cScale = tactileScale(cPressed, 0.95f)
+                            val cElev by animateDpAsState(if (cPressed) 1.dp else if (isSel) 5.dp else 2.dp, label = "cElev")
+                            val cShape = RoundedCornerShape(13.dp)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSel) BadmiPrimary else BadmiSurface)
+                                    .graphicsLayer { scaleX = cScale; scaleY = cScale }
+                                    .shadow(
+                                        elevation = cElev,
+                                        shape = cShape,
+                                        ambientColor = if (isSel) BadmiPrimary.copy(alpha = 0.4f) else BadmiTextPrimary.copy(alpha = 0.08f)
+                                    )
+                                    .clip(cShape)
+                                    .background(
+                                        if (isSel) badmiVerticalButtonBrush(BadmiPrimary)
+                                        else Brush.verticalGradient(listOf(BadmiSurface, lerp(BadmiSurface, BadmiSurfaceVariant, 0.45f))),
+                                        cShape
+                                    )
                                     .border(
                                         1.dp,
-                                        if (isSel) BadmiPrimary else BadmiBorder,
-                                        RoundedCornerShape(12.dp)
+                                        if (isSel) Color.White.copy(alpha = 0.28f) else BadmiBorder,
+                                        cShape
                                     )
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedCourtNum = cNum
-                                    }
-                                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                                    .clickable(
+                                        interactionSource = cInt,
+                                        indication = ripple(color = if (isSel) Color.White else BadmiPrimary),
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedCourtNum = cNum
+                                        }
+                                    )
+                                    .padding(vertical = 11.dp, horizontal = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth(0.7f)
-                                            .height(2.dp)
+                                            .height(2.5.dp)
                                             .background(
-                                                if (isSel) Color.White.copy(alpha = 0.6f)
-                                                else BadmiPrimary.copy(alpha = 0.25f)
+                                                if (isSel) Color.White.copy(alpha = 0.7f)
+                                                else BadmiPrimary.copy(alpha = 0.30f),
+                                                RoundedCornerShape(2.dp)
                                             )
                                     )
                                     Spacer(modifier = Modifier.height(5.dp))
                                     Text(
                                         text = cNum,
-                                        fontSize = 12.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isSel) Color.White else BadmiTextPrimary
                                     )
@@ -356,9 +389,10 @@ fun CourtBookingSlotScreen(
 
             val groupedSessions = remember(allSlots) {
                 listOf(
-                    "Buổi sáng (06:00 – 12:00)" to allSlots.filter { it.startHour < 12 },
+                    "Buổi sáng (05:00 – 12:00)" to allSlots.filter { it.startHour < 12 },
                     "Trưa / Chiều (12:00 – 17:00)" to allSlots.filter { it.startHour in 12..16 },
-                    "Tối Giờ Vàng (17:00 – 22:00)" to allSlots.filter { it.startHour >= 17 }
+                    "Tối Giờ Vàng (17:00 – 21:00)" to allSlots.filter { it.startHour in 17..20 },
+                    "Tối muộn (21:00 – 24:00)" to allSlots.filter { it.startHour >= 21 }
                 ).filter { it.second.isNotEmpty() }
             }
 
@@ -381,12 +415,24 @@ fun CourtBookingSlotScreen(
                                     val isMaintenance = slot.lockType == SlotLockType.MAINTENANCE
                                     val isBooked = slot.isBooked && !isMaintenance
                                     val isUnavailableGray = isMaintenance || (slot.isPast && !slot.isBooked)
+                                    val (sInt, sPressed) = rememberTactilePressState()
+                                    val sScale = tactileScale(sPressed && slot.isAvailable, 0.96f)
+                                    val sElev by animateDpAsState(
+                                        targetValue = when {
+                                            !slot.isAvailable -> 0.dp
+                                            sPressed -> 1.dp
+                                            isSelected -> 5.dp
+                                            else -> 2.dp
+                                        },
+                                        label = "slotElev"
+                                    )
+                                    val sShape = RoundedCornerShape(14.dp)
 
-                                    val bg = when {
-                                        isBooked -> BadmiDangerLight.copy(alpha = 0.55f)
-                                        isUnavailableGray -> BadmiSurfaceVariant
-                                        isSelected -> BadmiPrimary
-                                        else -> BadmiSurface
+                                    val bgBrush = when {
+                                        isBooked -> Brush.verticalGradient(listOf(BadmiDangerLight.copy(alpha = 0.65f), BadmiDangerLight.copy(alpha = 0.45f)))
+                                        isUnavailableGray -> Brush.verticalGradient(listOf(BadmiSurfaceVariant, BadmiSurfaceVariant))
+                                        isSelected -> badmiVerticalButtonBrush(BadmiPrimary)
+                                        else -> Brush.verticalGradient(listOf(BadmiSurface, lerp(BadmiSurface, BadmiSurfaceVariant, 0.45f)))
                                     }
                                     val textColor = when {
                                         isBooked -> BadmiDanger
@@ -398,18 +444,28 @@ fun CourtBookingSlotScreen(
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(bg)
+                                            .graphicsLayer { scaleX = sScale; scaleY = sScale }
+                                            .shadow(
+                                                elevation = sElev,
+                                                shape = sShape,
+                                                ambientColor = if (isSelected) BadmiPrimary.copy(alpha = 0.42f) else BadmiTextPrimary.copy(alpha = 0.08f)
+                                            )
+                                            .clip(sShape)
+                                            .background(bgBrush, sShape)
                                             .border(
                                                 1.dp,
                                                 when {
-                                                    isSelected -> BadmiPrimary
+                                                    isSelected -> Color.White.copy(alpha = 0.30f)
                                                     isBooked -> BadmiDanger.copy(alpha = 0.4f)
                                                     else -> BadmiBorder
                                                 },
-                                                RoundedCornerShape(14.dp)
+                                                sShape
                                             )
-                                            .clickable(enabled = slot.isAvailable) {
+                                            .clickable(
+                                                interactionSource = sInt,
+                                                indication = ripple(color = if (isSelected) Color.White else BadmiPrimary),
+                                                enabled = slot.isAvailable
+                                            ) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 selectedSlots = if (isSelected) {
                                                     selectedSlots - slot.time
@@ -483,9 +539,16 @@ fun BookingSummaryScreen(
     onProceedToPayment: (Int) -> Unit
 ) {
     val draft = BadmiData.currentBookingDraft
-    val court = BadmiData.sampleCourts.find { it.id == draft.courtId } ?: BadmiData.sampleCourts.firstOrNull()
-    if (court == null) {
-        EmptyStateView("Bản nháp đặt sân trống", "Vui lòng quay lại chọn sân và khung giờ.")
+    val court = BadmiData.sampleCourts.find { it.id == draft.courtId }
+    if (court == null || draft.selectedSlots.isEmpty()) {
+        Scaffold(
+            contentWindowInsets = WindowInsets(0),
+            topBar = { BadmiTopBar(title = "Xác nhận đặt sân", onBackClick = onBackClick) }
+        ) { pad ->
+            Box(modifier = Modifier.fillMaxSize().padding(pad)) {
+                EmptyStateView("Bản nháp đặt sân trống", "Vui lòng quay lại chọn sân và khung giờ trước khi thanh toán.")
+            }
+        }
         return
     }
     val user = BadmiData.sampleUser
@@ -500,6 +563,7 @@ fun BookingSummaryScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             BadmiTopBar(
                 title = "Xác nhận đặt sân & Dụng cụ",
@@ -511,7 +575,9 @@ fun BookingSummaryScreen(
             Surface(
                 color = BadmiSurface,
                 shadowElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Row(
@@ -560,6 +626,8 @@ fun BookingSummaryScreen(
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -623,18 +691,21 @@ fun BookingSummaryScreen(
                             Text(srv.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BadmiTextPrimary)
                             Text("${formatCurrency(srv.price)} / ${srv.unit} • ${srv.category}", fontSize = 11.sp, color = BadmiPrimary)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { BadmiData.updateBookingDraftServiceQuantity(srv.id, qty - 1) },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            BadmiTactileIconButton(
+                                icon = Icons.Default.Remove,
+                                contentDescription = "Giảm",
                                 enabled = qty > 0,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.RemoveCircleOutline,
-                                    contentDescription = "Giảm",
-                                    tint = if (qty > 0) BadmiPrimary else BadmiTextMuted
-                                )
-                            }
+                                onClick = { BadmiData.updateBookingDraftServiceQuantity(srv.id, qty - 1) },
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                containerColor = if (qty > 0) BadmiSurface else BadmiSurfaceVariant,
+                                contentColor = if (qty > 0) BadmiPrimary else BadmiTextMuted,
+                                borderColor = BadmiBorder
+                            )
                             Text(
                                 text = "$qty",
                                 fontWeight = FontWeight.Bold,
@@ -643,12 +714,16 @@ fun BookingSummaryScreen(
                                 modifier = Modifier.width(22.dp),
                                 textAlign = TextAlign.Center
                             )
-                            IconButton(
+                            BadmiTactileIconButton(
+                                icon = Icons.Default.Add,
+                                contentDescription = "Tăng",
                                 onClick = { BadmiData.updateBookingDraftServiceQuantity(srv.id, qty + 1) },
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(Icons.Default.AddCircle, contentDescription = "Tăng", tint = BadmiPrimary)
-                            }
+                                size = 32.dp,
+                                iconSize = 16.dp,
+                                containerColor = BadmiPrimary,
+                                contentColor = Color.White,
+                                isFilledGradient = true
+                            )
                         }
                     }
                     if (qty > 0) {
@@ -701,8 +776,8 @@ fun BookingSummaryScreen(
                 HorizontalDivider(color = BadmiBorderLight)
                 Spacer(modifier = Modifier.height(10.dp))
 
-                InfoRow(label = "Họ tên", value = user.name)
-                InfoRow(label = "Số điện thoại", value = user.phone)
+                InfoRow(label = "Họ tên", value = if (BadmiData.isLoggedIn) user.name else "Khách đặt sân")
+                InfoRow(label = "Số điện thoại", value = if (BadmiData.isLoggedIn) user.phone else "Cập nhật khi đăng nhập")
                 InfoRow(
                     label = "Điểm thưởng tích lũy",
                     value = "+${draft.selectedSlots.size.coerceAtLeast(1) * draft.repeatWeeks * 10} điểm",
@@ -791,6 +866,9 @@ fun BookingSummaryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -812,7 +890,8 @@ fun BookingSummaryScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     )
-                    Button(
+                    BadmiCompactButton(
+                        text = "Áp dụng",
                         onClick = {
                             BadmiData.claimPromoCode(promoInput)
                                 .onSuccess { claimed ->
@@ -826,11 +905,9 @@ fun BookingSummaryScreen(
                                 }
                                 .onFailure { promoError = it.message }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                    ) {
-                        Text("Áp dụng")
-                    }
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                    )
                 }
                 if (promoError != null) {
                     Text(promoError!!, color = BadmiDanger, fontSize = 12.sp)
@@ -881,15 +958,15 @@ fun BookingSummaryScreen(
                         }
                     }
                 }
-                TextButton(
+                BadmiOutlinedButton(
+                    text = "Không dùng mã giảm giá",
+                    borderColor = BadmiBorder,
+                    contentColor = BadmiTextSecondary,
                     onClick = {
                         BadmiData.applyVoucherToDraft(null)
                         showVoucherSheet = false
-                    },
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Text("Không dùng mã giảm giá", color = BadmiTextSecondary)
-                }
+                    }
+                )
             }
         }
     }

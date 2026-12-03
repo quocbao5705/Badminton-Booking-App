@@ -109,7 +109,7 @@ data class BookingDraft(
     val finalAmount: Int = 0,
 ) {
     val grossAmount: Int get() = (rawAmount + addOnAmount) * repeatWeeks.coerceAtLeast(1)
-    val depositAmount: Int get() = if (finalAmount <= 0) 0 else ((finalAmount * 30) / 100).coerceAtLeast(10000)
+    val depositAmount: Int get() = if (finalAmount <= 0) 0 else ((finalAmount * 30) / 100).coerceAtLeast(10000).coerceAtMost(finalAmount)
 }
 
 /**
@@ -222,7 +222,7 @@ data class MatchItem(
     fun isJoinedBy(userId: String): Boolean =
         if (participantIds.isNotEmpty()) participantIds.contains(userId) else isUserJoined
     fun isHostedBy(userId: String, userName: String): Boolean =
-        (hostId.isNotBlank() && hostId == userId) || hostName.equals(userName, ignoreCase = true)
+        if (hostId.isNotBlank()) hostId == userId else hostName.equals(userName, ignoreCase = true)
     fun hasBeenRatedBy(userId: String): Boolean = ratedByUserIds.contains(userId)
 }
 
@@ -286,9 +286,25 @@ data class VoucherItem(
     val scope: String = "ALL", // "ALL", "BOOKING"
     val remainingUses: Int = 3,
 ) {
-    fun isValidFor(amount: Int, targetScope: String = "ALL"): Boolean {
+    fun isNotExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (expiryDate.isBlank()) return true
+        return runCatching {
+            val fmt = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.US).apply { isLenient = false }
+            val parsed = fmt.parse(expiryDate.trim()) ?: return true
+            val cal = java.util.Calendar.getInstance().apply {
+                time = parsed
+                set(java.util.Calendar.HOUR_OF_DAY, 23)
+                set(java.util.Calendar.MINUTE, 59)
+                set(java.util.Calendar.SECOND, 59)
+                set(java.util.Calendar.MILLISECOND, 999)
+            }
+            cal.timeInMillis >= nowMillis
+        }.getOrDefault(true)
+    }
+
+    fun isValidFor(amount: Int, targetScope: String = "ALL", nowMillis: Long = System.currentTimeMillis()): Boolean {
         val scopeMatches = scope == "ALL" || targetScope == "ALL" || scope.equals(targetScope, ignoreCase = true)
-        return remainingUses > 0 && amount >= minSpend && scopeMatches
+        return remainingUses > 0 && amount >= minSpend && scopeMatches && isNotExpired(nowMillis)
     }
 }
 

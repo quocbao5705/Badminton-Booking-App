@@ -12,12 +12,17 @@ import com.example.badmintonbookingapp.model.CourtServiceItem
 import com.example.badmintonbookingapp.model.MatchItem
 import com.example.badmintonbookingapp.model.MatchMemberInfo
 import com.example.badmintonbookingapp.model.MatchMessage
+import com.example.badmintonbookingapp.model.MatchPoll
+import com.example.badmintonbookingapp.model.MatchPollOption
 import com.example.badmintonbookingapp.model.MatchRating
+import com.example.badmintonbookingapp.model.MatchSetScore
 import com.example.badmintonbookingapp.model.NotificationItem
 import com.example.badmintonbookingapp.model.SlotLockInfo
 import com.example.badmintonbookingapp.model.SlotLockType
 import com.example.badmintonbookingapp.model.UserProfile
 import com.example.badmintonbookingapp.model.VoucherItem
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -32,7 +37,7 @@ class BadmiDatabaseHelper(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "badmispot_local.db"
-        private const val DATABASE_VERSION = 6
+        private const val DATABASE_VERSION = 8
         private const val LIST_DELIM = "|||"
         private const val ITEM_DELIM = "###"
         private const val FIELD_DELIM = "^^^"
@@ -210,7 +215,8 @@ class BadmiDatabaseHelper(context: Context) :
                 member_profiles_encoded TEXT NOT NULL,
                 rated_by_ids TEXT NOT NULL,
                 linked_booking_id TEXT NOT NULL,
-                start_epoch_millis INTEGER NOT NULL
+                start_epoch_millis INTEGER NOT NULL,
+                pro_json TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -225,7 +231,9 @@ class BadmiDatabaseHelper(context: Context) :
                 sender_name TEXT NOT NULL,
                 message TEXT NOT NULL,
                 time_text TEXT NOT NULL,
-                is_mine INTEGER NOT NULL
+                is_mine INTEGER NOT NULL,
+                image_uri TEXT NOT NULL DEFAULT '',
+                reactions_json TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -886,9 +894,52 @@ class BadmiDatabaseHelper(context: Context) :
             put("rated_by_ids", m.ratedByUserIds.joinToString(LIST_DELIM))
             put("linked_booking_id", m.linkedBookingId)
             put("start_epoch_millis", m.startEpochMillis)
+            put("pro_json", serializeMatchProJson(m))
         }
         db.insertWithOnConflict(TABLE_MATCHES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
+
+    private fun serializeMatchProJson(m: MatchItem): String = runCatching {
+        JSONObject().apply {
+            put("isUrgent", m.isUrgent)
+            put("requiresApproval", m.requiresApproval)
+            put("pinnedMessage", m.pinnedMessage)
+            put("pendingRequestIds", JSONArray(m.pendingRequestIds))
+            put("waitlistIds", JSONArray(m.waitlistIds))
+            put(
+                "setScores",
+                JSONArray().apply {
+                    m.setScores.forEach { s ->
+                        put(JSONObject().apply {
+                            put("setNumber", s.setNumber)
+                            put("teamAScore", s.teamAScore)
+                            put("teamBScore", s.teamBScore)
+                        })
+                    }
+                }
+            )
+            m.activePoll?.let { p ->
+                put(
+                    "activePoll",
+                    JSONObject().apply {
+                        put("question", p.question)
+                        put(
+                            "options",
+                            JSONArray().apply {
+                                p.options.forEach { opt ->
+                                    put(JSONObject().apply {
+                                        put("id", opt.id)
+                                        put("label", opt.label)
+                                        put("voterIds", JSONArray(opt.voterIds))
+                                    })
+                                }
+                            }
+                        )
+                    }
+                )
+            }
+        }.toString()
+    }.getOrDefault("")
 
     fun saveMatch(match: MatchItem, sortOrder: Long = System.currentTimeMillis()) {
         insertOrReplaceMatch(writableDatabase, match, sortOrder)
@@ -902,6 +953,43 @@ class BadmiDatabaseHelper(context: Context) :
                 val idsRaw = c.getString(c.getColumnIndexOrThrow("participant_ids"))
                 val ratedRaw = c.getString(c.getColumnIndexOrThrow("rated_by_ids"))
                 val membersRaw = c.getString(c.getColumnIndexOrThrow("member_profiles_encoded"))
+                val proIdx = c.getColumnIndex("pro_json")
+                val proRaw = if (proIdx >= 0) c.getString(proIdx) ?: "" else ""
+                val proObj = runCatching { if (proRaw.isNotBlank()) JSONObject(proRaw) else null }.getOrNull()
+                val pendingArr = proObj?.optJSONArray("pendingRequestIds")
+                val pendingIds = buildList {
+                    if (pendingArr != null) for (i in 0 until pendingArr.length()) add(pendingArr.getString(i))
+                }
+                val waitArr = proObj?.optJSONArray("waitlistIds")
+                val waitlistIds = buildList {
+                    if (waitArr != null) for (i in 0 until waitArr.length()) add(waitArr.getString(i))
+                }
+                val scoresArr = proObj?.optJSONArray("setScores")
+                val setScores = buildList {
+                    if (scoresArr != null) {
+                        for (i in 0 until scoresArr.length()) {
+                            val s = scoresArr.getJSONObject(i)
+                            add(MatchSetScore(s.optInt("setNumber", i + 1), s.optInt("teamAScore"), s.optInt("teamBScore")))
+                        }
+                    }
+                }
+                val pollObj = proObj?.optJSONObject("activePoll")
+                val activePoll = pollObj?.let { p ->
+                    val optsArr = p.optJSONArray("options")
+                    val opts = buildList {
+                        if (optsArr != null) {
+                            for (i in 0 until optsArr.length()) {
+                                val o = optsArr.getJSONObject(i)
+                                val vArr = o.optJSONArray("voterIds")
+                                val voters = buildList {
+                                    if (vArr != null) for (j in 0 until vArr.length()) add(vArr.getString(j))
+                                }
+                                add(MatchPollOption(o.optString("id", "opt_$i"), o.optString("label"), voters))
+                            }
+                        }
+                    }
+                    MatchPoll(question = p.optString("question"), options = opts)
+                }
                 list.add(
                     MatchItem(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -928,12 +1016,39 @@ class BadmiDatabaseHelper(context: Context) :
                         ratedByUserIds = if (ratedRaw.isBlank()) emptyList() else ratedRaw.split(LIST_DELIM),
                         linkedBookingId = c.getString(c.getColumnIndexOrThrow("linked_booking_id")),
                         startEpochMillis = c.getLong(c.getColumnIndexOrThrow("start_epoch_millis")),
+                        isUrgent = proObj?.optBoolean("isUrgent", false) ?: false,
+                        requiresApproval = proObj?.optBoolean("requiresApproval", false) ?: false,
+                        pinnedMessage = proObj?.optString("pinnedMessage", "") ?: "",
+                        pendingRequestIds = pendingIds,
+                        waitlistIds = waitlistIds,
+                        setScores = setScores,
+                        activePoll = activePoll,
                     )
                 )
             }
         }
         return list
     }
+
+    private fun serializeReactions(map: Map<String, List<String>>): String = runCatching {
+        if (map.isEmpty()) return@runCatching ""
+        JSONObject().apply {
+            map.forEach { (k, v) -> put(k, JSONArray(v)) }
+        }.toString()
+    }.getOrDefault("")
+
+    private fun deserializeReactions(raw: String): Map<String, List<String>> = runCatching {
+        if (raw.isBlank()) return@runCatching emptyMap()
+        val obj = JSONObject(raw)
+        buildMap {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val arr = obj.optJSONArray(k) ?: continue
+                put(k, buildList { for (i in 0 until arr.length()) add(arr.getString(i)) })
+            }
+        }
+    }.getOrDefault(emptyMap())
 
     private fun insertOrReplaceMatchMessage(db: SQLiteDatabase, msg: MatchMessage, sortOrder: Long) {
         val cv = ContentValues().apply {
@@ -945,6 +1060,8 @@ class BadmiDatabaseHelper(context: Context) :
             put("message", msg.message)
             put("time_text", msg.timeText)
             put("is_mine", if (msg.isMine) 1 else 0)
+            put("image_uri", msg.imageUri)
+            put("reactions_json", serializeReactions(msg.reactions))
         }
         db.insertWithOnConflict(TABLE_MATCH_MESSAGES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -957,6 +1074,9 @@ class BadmiDatabaseHelper(context: Context) :
         val list = mutableListOf<MatchMessage>()
         readableDatabase.rawQuery("SELECT * FROM $TABLE_MATCH_MESSAGES ORDER BY sort_order ASC", null).use { c ->
             while (c.moveToNext()) {
+                val imgIdx = c.getColumnIndex("image_uri")
+                val reactIdx = c.getColumnIndex("reactions_json")
+                val reactRaw = if (reactIdx >= 0) c.getString(reactIdx) ?: "" else ""
                 list.add(
                     MatchMessage(
                         id = c.getString(c.getColumnIndexOrThrow("id")),
@@ -966,6 +1086,8 @@ class BadmiDatabaseHelper(context: Context) :
                         message = c.getString(c.getColumnIndexOrThrow("message")),
                         timeText = c.getString(c.getColumnIndexOrThrow("time_text")),
                         isMine = c.getInt(c.getColumnIndexOrThrow("is_mine")) == 1,
+                        imageUri = if (imgIdx >= 0) c.getString(imgIdx) ?: "" else "",
+                        reactions = deserializeReactions(reactRaw),
                     )
                 )
             }

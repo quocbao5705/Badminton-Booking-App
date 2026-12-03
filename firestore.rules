@@ -92,7 +92,8 @@ service cloud.firestore {
     //
     // Collection: match_messages
     // Document ID: {msgId}
-    // Fields: id, matchId, senderId, senderName, message, timeText, createdAtMillis
+    // Required: id, matchId, senderId, senderName, message, timeText, createdAtMillis
+    // Optional: imageUri (string 0..300000)
     //
     // Collection: match_ratings
     // Document ID: {ratingId}
@@ -418,17 +419,22 @@ service cloud.firestore {
     function isValidMatchMessage(data) {
       let allowed = [
         'id', 'matchId', 'senderId', 'senderName',
+        'message', 'timeText', 'createdAtMillis', 'imageUri'
+      ];
+      let required = [
+        'id', 'matchId', 'senderId', 'senderName',
         'message', 'timeText', 'createdAtMillis'
       ];
       return hasOnlyAllowedFields(allowed) &&
-             hasRequiredFields(allowed) &&
+             hasRequiredFields(required) &&
              isValidString(data.id, 1, 100) &&
              isValidString(data.matchId, 1, 100) &&
              isValidString(data.senderId, 1, 128) &&
              isValidString(data.senderName, 1, 100) &&
              isValidString(data.message, 1, 1000) &&
              isValidString(data.timeText, 0, 40) &&
-             data.createdAtMillis is int && data.createdAtMillis >= 0;
+             data.createdAtMillis is int && data.createdAtMillis >= 0 &&
+             (!('imageUri' in data) || isValidString(data.imageUri, 0, 300000));
     }
 
     function isValidMatchRating(data) {

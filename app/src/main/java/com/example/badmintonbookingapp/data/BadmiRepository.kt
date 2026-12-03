@@ -197,6 +197,21 @@ object BadmiDateUtils {
         }.timeInMillis
     }
 
+    fun bookingEndMillis(dateKey: String, timeSlot: String): Long? {
+        if (dateKey.isBlank()) return null
+        val range = parseHourRange(timeSlot) ?: return null
+        val day = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(dateKey)
+        }.getOrNull() ?: return null
+        return Calendar.getInstance().apply {
+            time = day
+            set(Calendar.HOUR_OF_DAY, range.second.coerceAtMost(24))
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
     fun parseHourRange(timeText: String): Pair<Int, Int>? {
         val nums = Regex("(\\d{1,2}):\\d{2}").findAll(timeText)
             .mapNotNull { it.groupValues[1].toIntOrNull() }
@@ -250,21 +265,54 @@ object BadmiRepository {
     val bookingDraftState = mutableStateOf(BookingDraft())
     val courtFilterState = mutableStateOf(CourtFilterCriteria())
 
-    val matchesState = mutableStateListOf<MatchItem>().apply { addAll(BadmiSeedData.initialMatches) }
+    val matchesState = mutableStateListOf<MatchItem>().apply { addAll(normalizedSeedMatches(BadmiSeedData.initialMatches)) }
     val matchMessagesState = mutableStateListOf<MatchMessage>().apply { addAll(BadmiSeedData.initialMatchMessages) }
     val bookingsState = mutableStateListOf<BookingItem>().apply {
-        val today = BadmiDateUtils.todayKey()
-        addAll(BadmiSeedData.initialBookings.map { b -> if (b.id == "bk_1" && b.dateKey.isBlank()) b.copy(dateKey = today) else b })
+        addAll(normalizedSeedBookings(BadmiSeedData.initialBookings))
     }
     val vouchersState = mutableStateListOf<VoucherItem>().apply { addAll(BadmiSeedData.initialVouchers) }
     val notificationsState = mutableStateListOf<NotificationItem>().apply { addAll(BadmiSeedData.initialNotifications) }
     val matchRatingsState = mutableStateListOf<MatchRating>()
 
+    private fun normalizedSeedBookings(list: List<BookingItem>): List<BookingItem> {
+        val today = BadmiDateUtils.todayKey()
+        val tomorrowOpt = BadmiDateUtils.getUpcomingDays(2).last()
+        val nowHour = BadmiDateUtils.currentHour24()
+        return list.map { b ->
+            if (b.id == "bk_1" && b.status == "Sắp tới" && (b.date.contains("Hôm nay", true) || b.dateKey.isBlank() || b.dateKey == today)) {
+                val endHour = BadmiDateUtils.parseHourRange(b.timeSlot)?.second ?: 20
+                if (nowHour >= endHour - 2) {
+                    b.copy(date = tomorrowOpt.fullLabel, dateKey = tomorrowOpt.dateKey)
+                } else {
+                    b.copy(dateKey = b.dateKey.ifBlank { today })
+                }
+            } else b
+        }
+    }
+
+    private fun normalizedSeedMatches(list: List<MatchItem>): List<MatchItem> {
+        val today = BadmiDateUtils.todayKey()
+        val tomorrowOpt = BadmiDateUtils.getUpcomingDays(2).last()
+        val nowHour = BadmiDateUtils.currentHour24()
+        return list.map { m ->
+            if (m.date.contains("Hôm nay", true) && (m.dateKey.isBlank() || m.dateKey == today)) {
+                val startHour = BadmiDateUtils.parseHourRange(m.time)?.first ?: 18
+                if (nowHour >= startHour) {
+                    m.copy(date = tomorrowOpt.fullLabel, dateKey = tomorrowOpt.dateKey)
+                } else {
+                    m.copy(dateKey = today)
+                }
+            } else m
+        }
+    }
+
     private fun initialSeedSlotLockMap(): Map<String, SlotLockInfo> {
         val today = BadmiDateUtils.todayKey()
+        val tomorrowKey = BadmiDateUtils.getUpcomingDays(2).last().dateKey
+        val bk1DateKey = if (BadmiDateUtils.currentHour24() >= 18) tomorrowKey else today
         return BadmiSeedData.initialBookedSlots.associate { (cId, cNum, time) ->
-            val key = "$cId|$cNum|$today|$time"
             val isBk1 = cId == "court_1" && cNum == "Sân 02"
+            val key = "$cId|$cNum|${if (isBk1) bk1DateKey else today}|$time"
             key to SlotLockInfo(
                 slotKey = key,
                 bookingId = if (isBk1) "bk_1" else "walkin_seed",
@@ -358,13 +406,39 @@ object BadmiRepository {
             },
             onMatchesUpdated = { cloudMatches ->
                 val uid = userProfileState.value.id
+                val existingById = matchesState.associateBy { it.id }
                 matchesState.clear()
-                matchesState.addAll(cloudMatches.map { it.copy(isUserJoined = it.isJoinedBy(uid)) })
+                matchesState.addAll(
+                    cloudMatches.map { cm ->
+                        val local = existingById[cm.id]
+                        if (local != null) {
+                            cm.copy(
+                                isUserJoined = cm.isJoinedBy(uid),
+                                isUrgent = cm.isUrgent || local.isUrgent,
+                                requiresApproval = cm.requiresApproval || local.requiresApproval,
+                                pendingRequestIds = cm.pendingRequestIds.ifEmpty { local.pendingRequestIds },
+                                pendingMembers = cm.pendingMembers.ifEmpty { local.pendingMembers },
+                                waitlistIds = cm.waitlistIds.ifEmpty { local.waitlistIds },
+                                pinnedMessage = cm.pinnedMessage.ifBlank { local.pinnedMessage },
+                                setScores = cm.setScores.ifEmpty { local.setScores },
+                                activePoll = cm.activePoll ?: local.activePoll,
+                            )
+                        } else {
+                            cm.copy(isUserJoined = cm.isJoinedBy(uid))
+                        }
+                    }
+                )
             },
             onMatchMessagesUpdated = { cloudMsgs ->
                 val uid = userProfileState.value.id
+                val existingReactions = matchMessagesState.associate { it.id to it.reactions }
                 matchMessagesState.clear()
-                matchMessagesState.addAll(cloudMsgs.map { it.copy(isMine = it.isSentBy(uid)) })
+                matchMessagesState.addAll(
+                    cloudMsgs.map { m ->
+                        val mergedReactions = if (m.reactions.isEmpty()) existingReactions[m.id] ?: emptyMap() else m.reactions
+                        m.copy(isMine = m.isSentBy(uid), reactions = mergedReactions)
+                    }
+                )
             },
             onVouchersUpdated = { cloudVouchers ->
                 val currentSelected = vouchersState.find { it.isSelected }?.code
@@ -422,10 +496,12 @@ object BadmiRepository {
         slotLocksState.value = helper.loadSlotLockMap()
 
         bookingsState.clear()
-        bookingsState.addAll(helper.loadBookings())
+        bookingsState.addAll(normalizedSeedBookings(helper.loadBookings()))
 
         matchesState.clear()
-        matchesState.addAll(helper.loadMatches().map { it.copy(isUserJoined = it.isJoinedBy(activeAccount.profile.id)) })
+        matchesState.addAll(
+            normalizedSeedMatches(helper.loadMatches()).map { it.copy(isUserJoined = it.isJoinedBy(activeAccount.profile.id)) }
+        )
 
         matchMessagesState.clear()
         matchMessagesState.addAll(helper.loadMatchMessages().map { it.copy(isMine = it.isSentBy(activeAccount.profile.id)) })
@@ -454,7 +530,6 @@ object BadmiRepository {
             return
         }
 
-        val today = BadmiDateUtils.todayKey()
         activePartnerManagerState.value = null
         usersState.clear()
         usersState.add(StoredUserAccount(BadmiSeedData.initialUser, "123456"))
@@ -477,19 +552,11 @@ object BadmiRepository {
         timeSlotsState.addAll(BadmiSeedData.initialTimeSlots)
         slotLocksState.value = initialSeedSlotLockMap()
         matchesState.clear()
-        matchesState.addAll(
-            BadmiSeedData.initialMatches.map { m ->
-                if (m.date.contains("Hôm nay", true) && m.dateKey.isBlank()) m.copy(dateKey = today) else m
-            }
-        )
+        matchesState.addAll(normalizedSeedMatches(BadmiSeedData.initialMatches))
         matchMessagesState.clear()
         matchMessagesState.addAll(BadmiSeedData.initialMatchMessages)
         bookingsState.clear()
-        bookingsState.addAll(
-            BadmiSeedData.initialBookings.map { b ->
-                if (b.id == "bk_1" && b.dateKey.isBlank()) b.copy(dateKey = today) else b
-            }
-        )
+        bookingsState.addAll(normalizedSeedBookings(BadmiSeedData.initialBookings))
         vouchersState.clear()
         vouchersState.addAll(BadmiSeedData.initialVouchers)
         notificationsState.clear()
@@ -859,9 +926,35 @@ object BadmiRepository {
         BadmiFirebaseService.signOut()
         activePartnerManagerState.value = null
         bookingDraftState.value = BookingDraft()
-        val nextSettings = appSettingsState.value.copy(isLoggedIn = false)
+        val guestProfile = UserProfile(
+            id = "guest",
+            name = "Khách BadmiSpot",
+            nickname = "",
+            phone = "",
+            email = "",
+            loyaltyPoints = 0,
+            favoriteCourtIds = emptyList(),
+        )
+        userProfileState.value = guestProfile
+        val nextSettings = appSettingsState.value.copy(isLoggedIn = false, currentUserId = "")
         appSettingsState.value = nextSettings
         dbHelper?.saveSettings(nextSettings)
+
+        val clearedCourts = applyLocationAndFavorites(courtsState.toList(), emptyList(), userLocationState.value)
+        courtsState.clear()
+        courtsState.addAll(clearedCourts)
+        val clearedMatches = matchesState.map { it.copy(isUserJoined = false) }
+        matchesState.clear()
+        matchesState.addAll(clearedMatches)
+        val clearedMsgs = matchMessagesState.map { it.copy(isMine = false) }
+        matchMessagesState.clear()
+        matchMessagesState.addAll(clearedMsgs)
+        for (i in vouchersState.indices) {
+            if (vouchersState[i].isSelected) {
+                vouchersState[i] = vouchersState[i].copy(isSelected = false)
+            }
+        }
+        dbHelper?.syncVouchers(vouchersState)
     }
 
     /**
@@ -1078,6 +1171,8 @@ object BadmiRepository {
             bankName = bankName.trim().ifBlank { "MBBank" },
             bankAccount = bankAccount.trim().ifBlank { "1908190228" },
             bankOwner = bankOwner.trim().ifBlank { "BADMISPOT PARTNER" },
+            offPeakDiscountPercent = existing?.offPeakDiscountPercent ?: 0,
+            galleryImages = existing?.galleryImages ?: emptyList(),
         )
         saveUpdatedCourt(court)
         return court
@@ -1160,7 +1255,7 @@ object BadmiRepository {
     /** Đếm số khung giờ trong ngày còn ít nhất 1 sân trống tại cụm sân. */
     fun countOpenHourWindowsToday(court: Court, dateKey: String = BadmiDateUtils.todayKey()): Int {
         val sampleSlots = getTimeSlotsForCourt(court, "Sân 01", dateKey)
-        val courtNums = (1..court.totalCourts.coerceIn(1, 12)).map { "Sân %02d".format(it) }
+        val courtNums = (1..court.totalCourts.coerceIn(1, 20)).map { "Sân %02d".format(it) }
         return sampleSlots.count { slot ->
             !slot.isPast && courtNums.any { cNum -> !isSlotBooked(court.id, cNum, dateKey, slot.time) }
         }
@@ -1173,7 +1268,7 @@ object BadmiRepository {
             h in 17..21 && !slot.isPast
         }
         if (eveningSlots.isEmpty()) return false
-        val courtNums = (1..court.totalCourts.coerceIn(1, 12)).map { "Sân %02d".format(it) }
+        val courtNums = (1..court.totalCourts.coerceIn(1, 20)).map { "Sân %02d".format(it) }
         return eveningSlots.any { slot ->
             courtNums.any { cNum -> !isSlotBooked(court.id, cNum, dateKey, slot.time) }
         }
@@ -1183,26 +1278,55 @@ object BadmiRepository {
         courtFilterState.value = filter
     }
 
+    private fun normalizeVi(input: String): String {
+        val decomposed = java.text.Normalizer.normalize(input.trim(), java.text.Normalizer.Form.NFD)
+        return decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace('đ', 'd')
+            .replace('Đ', 'D')
+            .lowercase()
+    }
+
+    fun getSearchSuggestions(query: String): List<String> {
+        val q = normalizeVi(query)
+        val pool = linkedSetOf<String>()
+        courtsState.forEach { c ->
+            pool.add(c.district)
+            pool.add(c.name)
+            c.services.filter { it.isAvailable }.forEach { s -> pool.add(s.name) }
+        }
+        pool.addAll(listOf("Thuê vợt", "Thuê giày", "Thảm BWF", "Cầu Hải Yến", "Máy lạnh"))
+        if (q.isBlank()) {
+            return listOf("Bình Thạnh", "Quận 1", "Gò Vấp", "Thuê vợt", "Thuê giày", "Thảm BWF", "Cầu Hải Yến")
+        }
+        return pool.filter { normalizeVi(it).contains(q) }.take(8)
+    }
+
     fun searchCourts(filter: CourtFilterCriteria): List<Court> {
+        val cleanQuery = normalizeVi(filter.query)
+        val hasLocalGpsDistances = courtsState.any { it.distanceKm <= 80.0 }
         val filtered = courtsState.filter { court ->
-            val matchesQuery = filter.query.isBlank() ||
-                court.name.contains(filter.query, ignoreCase = true) ||
-                court.address.contains(filter.query, ignoreCase = true) ||
-                court.district.contains(filter.query, ignoreCase = true)
-            val matchesDistrict = filter.district == "Tất cả" || court.district.contains(filter.district, ignoreCase = true)
+            val matchesQuery = cleanQuery.isBlank() ||
+                normalizeVi(court.name).contains(cleanQuery) ||
+                normalizeVi(court.address).contains(cleanQuery) ||
+                normalizeVi(court.district).contains(cleanQuery) ||
+                normalizeVi(court.surfaceType).contains(cleanQuery) ||
+                court.amenities.any { normalizeVi(it).contains(cleanQuery) } ||
+                court.services.any { it.isAvailable && (normalizeVi(it.name).contains(cleanQuery) || normalizeVi(it.subtitle).contains(cleanQuery)) }
+            val matchesDistrict = filter.district == "Tất cả" || normalizeVi(court.district).contains(normalizeVi(filter.district))
             val matchesPrice = court.pricePerHour <= filter.maxPrice
-            val matchesDistance = court.distanceKm <= filter.maxDistanceKm
+            val matchesDistance = !hasLocalGpsDistances || court.distanceKm <= filter.maxDistanceKm
             val matchesFav = !filter.isFavoriteOnly || court.isFavorite
             val matchesSurface = filter.surfaceType == "Tất cả" ||
-                court.surfaceType.contains(filter.surfaceType, ignoreCase = true) ||
+                normalizeVi(court.surfaceType).contains(normalizeVi(filter.surfaceType)) ||
                 (filter.surfaceType == "Thảm BWF" && court.surfaceType.contains("BWF", ignoreCase = true)) ||
                 (filter.surfaceType == "Thảm PVC" && court.surfaceType.contains("PVC", ignoreCase = true))
             val matchesAmenities = filter.requiredAmenities.isEmpty() ||
                 filter.requiredAmenities.all { req ->
-                    court.amenities.any { it.contains(req, ignoreCase = true) }
+                    court.amenities.any { normalizeVi(it).contains(normalizeVi(req)) }
                 }
             val matchesTonight = !filter.availableTonightOnly || hasAvailableEveningSlotToday(court)
-            val matchesRental = !filter.hasRentalServiceOnly || court.services.any { it.isAvailable }
+            val matchesRental = !filter.hasRentalServiceOnly || court.services.any { it.isAvailable && it.category == "Cho thuê" }
             matchesQuery && matchesDistrict && matchesPrice && matchesDistance &&
                 matchesFav && matchesSurface && matchesAmenities && matchesTonight && matchesRental
         }
@@ -1477,6 +1601,13 @@ object BadmiRepository {
         val draft = bookingDraftState.value
         val gross = draft.grossAmount
         val valid = voucher?.takeIf { it.isValidFor(gross, "BOOKING") }
+        for (i in vouchersState.indices) {
+            val shouldSelect = valid != null && vouchersState[i].code.equals(valid.code, ignoreCase = true)
+            if (vouchersState[i].isSelected != shouldSelect) {
+                vouchersState[i] = vouchersState[i].copy(isSelected = shouldSelect)
+            }
+        }
+        dbHelper?.syncVouchers(vouchersState)
         val discount = valid?.discountAmount ?: 0
         bookingDraftState.value = draft.copy(
             voucherCode = valid?.code,
@@ -1550,6 +1681,21 @@ object BadmiRepository {
         val draft = bookingDraftState.value
         validateBookingDraft(draft)?.let { return Result.failure(IllegalStateException(it)) }
 
+        val isCounterPay = paymentMethod.contains("quầy", ignoreCase = true) ||
+            paymentMethod.contains("tiền mặt", ignoreCase = true)
+        if (isCounterPay) {
+            val uid = userProfileState.value.id
+            val activeCounterHolds = bookingsState.count {
+                it.userId == uid && it.status == "Sắp tới" && it.paymentStatus == "Chờ thu tại sân"
+            }
+            val newHolds = draft.repeatWeeks.coerceAtLeast(1)
+            if (activeCounterHolds + newHolds > 2) {
+                return Result.failure(
+                    IllegalStateException("Bạn chỉ được giữ tối đa 2 lịch thanh toán tại quầy (đang giữ $activeCounterHolds lịch). Vui lòng hoàn tất hoặc thanh toán qua VietQR/MoMo để đặt thêm.")
+                )
+            }
+        }
+
         val bookingsWithSlots = buildDraftBookingsList(draft, paymentMethod, purpose)
         if (BadmiFirebaseService.isAvailable && draft.selectedSlots.isNotEmpty()) {
             val cloudRes = BadmiFirebaseService.createBookingsAtomic(bookingsWithSlots)
@@ -1602,7 +1748,7 @@ object BadmiRepository {
             val sessionTotal = (perSessionGross - discountForThis).coerceAtLeast(0)
             val paidNow = when {
                 paymentMethod.contains("quầy", true) || paymentMethod.contains("tiền mặt", true) -> 0
-                purpose == PaymentPurpose.DEPOSIT_30 -> ((sessionTotal * 30) / 100).coerceAtLeast(if (sessionTotal > 0) 10000 else 0)
+                purpose == PaymentPurpose.DEPOSIT_30 -> if (sessionTotal > 0) ((sessionTotal * 30) / 100).coerceAtLeast(10000).coerceAtMost(sessionTotal) else 0
                 else -> sessionTotal
             }
             val notePrefix = if (weeks > 1) "[Lịch cố định tuần ${w + 1}/$weeks] " else ""
@@ -1873,12 +2019,46 @@ object BadmiRepository {
         }
         slotLocksState.value = nextMap
 
+        // Tính lại giá nếu đổi sang khung giờ / ngày cuối tuần có biểu giá khác
+        val recalculatedTotal = getCourtById(existing.courtId)?.let { courtObj ->
+            val oldSlotsList = existing.selectedSlotTimes.ifEmpty {
+                val range = BadmiDateUtils.parseHourRange(existing.timeSlot)
+                if (range != null && range.second > range.first) {
+                    (range.first until range.second).map { h -> "%02d:00 - %02d:00".format(h, h + 1) }
+                } else {
+                    listOf(existing.timeSlot.substringBefore(" ("))
+                }
+            }
+            val oldSlotsCost = getTimeSlotsForCourt(courtObj, existing.courtNumber, existing.dateKey)
+                .filter { oldSlotsList.contains(it.time) }
+                .sumOf { it.price }
+            val newSlotsCost = getTimeSlotsForCourt(courtObj, newCourtNumber, newDateKey)
+                .filter { sortedNew.contains(it.time) }
+                .sumOf { it.price }
+            if (oldSlotsCost > 0) {
+                val deltaAddOnsOrDiscount = existing.totalPrice - oldSlotsCost
+                (newSlotsCost + deltaAddOnsOrDiscount).coerceAtLeast(0)
+            } else {
+                existing.totalPrice
+            }
+        } ?: existing.totalPrice
+
+        val nextPaid = existing.paidAmount.coerceAtMost(recalculatedTotal)
+        val nextPayStatus = if (existing.paidAmount > 0 && recalculatedTotal > existing.paidAmount && existing.paymentStatus == "Đã thanh toán") {
+            "Đã thanh toán (thu thêm chênh lệch tại sân)"
+        } else {
+            existing.paymentStatus
+        }
+
         val updated = existing.copy(
             courtNumber = newCourtNumber,
             date = newDateLabel,
             dateKey = newDateKey,
             timeSlot = formatSelectedSlotsLabel(sortedNew),
             selectedSlotTimes = sortedNew,
+            totalPrice = recalculatedTotal,
+            paidAmount = nextPaid,
+            paymentStatus = nextPayStatus,
         )
         bookingsState[index] = updated
         dbHelper?.saveBooking(updated, updated.createdAtMillis)
@@ -2051,6 +2231,22 @@ object BadmiRepository {
                 dbHelper?.deleteBookedSlotsForBooking(bookingId)
                 slotLocksState.value = slotLocksState.value.filterValues { it.bookingId != bookingId }
 
+                // Gỡ nhãn "Đã đặt sân" ở phòng ghép kèo liên kết với vé vừa hủy
+                matchesState.forEachIndexed { mIdx, m ->
+                    if (m.linkedBookingId == bookingId) {
+                        val unlinked = m.copy(linkedBookingId = "")
+                        matchesState[mIdx] = unlinked
+                        dbHelper?.saveMatch(unlinked)
+                        if (BadmiFirebaseService.isAvailable) {
+                            BadmiFirebaseService.saveMatchInCloud(unlinked)
+                        }
+                        sendMatchMessage(
+                            m.id,
+                            "Lưu ý: Lịch đặt sân liên kết (${item.bookingCode}) vừa bị hủy."
+                        )
+                    }
+                }
+
                 if (BadmiFirebaseService.isAvailable) {
                     BadmiFirebaseService.updateBookingInCloud(updated, releaseSlots = true)
                 }
@@ -2067,7 +2263,15 @@ object BadmiRepository {
         return false
     }
 
-    fun getUpcomingBookings(): List<BookingItem> = getFilteredBookings(status = "Sắp tới")
+    fun getUpcomingBookings(nowMillis: Long = System.currentTimeMillis()): List<BookingItem> =
+        getFilteredBookings(status = "Sắp tới")
+            .filter { bk ->
+                val endMs = BadmiDateUtils.bookingEndMillis(bk.dateKey, bk.timeSlot)
+                endMs == null || endMs > nowMillis
+            }
+            .sortedBy { bk ->
+                BadmiDateUtils.bookingStartMillis(bk.dateKey, bk.timeSlot) ?: Long.MAX_VALUE
+            }
     fun getCompletedBookings(): List<BookingItem> = getFilteredBookings(status = "Đã hoàn thành")
     fun getCanceledBookings(): List<BookingItem> = getFilteredBookings(status = "Đã hủy")
 
@@ -2138,6 +2342,11 @@ object BadmiRepository {
                         matchesPlayed = freshUser.matchesPlayed,
                         punctualityRate = freshUser.punctualityRate,
                         phone = freshUser.phone,
+                        skillSmash = freshUser.skillSmash,
+                        skillDefense = freshUser.skillDefense,
+                        skillNet = freshUser.skillNet,
+                        skillFootwork = freshUser.skillFootwork,
+                        skillStamina = freshUser.skillStamina,
                     )
                 } else mp
             }
@@ -2323,6 +2532,33 @@ object BadmiRepository {
         return false
     }
 
+    private fun promoteWaitlistIfAny(match: MatchItem): MatchItem {
+        if (match.currentPlayers >= match.maxPlayers || match.waitlistIds.isEmpty()) return match
+        val nextUserId = match.waitlistIds.first()
+        val nextUser = usersState.find { it.profile.id == nextUserId }?.profile
+        val restWaitlist = match.waitlistIds.drop(1)
+        if (nextUser == null || match.isJoinedBy(nextUserId)) {
+            return match.copy(waitlistIds = restWaitlist)
+        }
+        val nextCount = match.currentPlayers + 1
+        val promotedMember = toMemberInfo(nextUser, isHost = false)
+        addNotification(
+            title = "Đã tự động vào kèo '${match.title}'!",
+            message = "Vị trí trống vừa mở từ hàng chờ tại ${match.courtName} (${match.time}).",
+            category = "Trận đấu",
+            targetUserId = nextUserId,
+        )
+        return match.copy(
+            currentPlayers = nextCount,
+            status = if (nextCount >= match.maxPlayers) "Sắp diễn ra" else "Đang tìm người",
+            isUserJoined = nextUserId == userProfileState.value.id || match.isUserJoined,
+            participants = match.participants + nextUser.name,
+            participantIds = match.participantIds + nextUserId,
+            memberProfiles = match.memberProfiles + promotedMember,
+            waitlistIds = restWaitlist,
+        )
+    }
+
     fun leaveMatch(matchId: String): Boolean {
         val index = matchesState.indexOfFirst { it.id == matchId }
         if (index != -1) {
@@ -2330,14 +2566,18 @@ object BadmiRepository {
             val user = userProfileState.value
             if (match.isHostedBy(user.id, user.name)) return false
             if (match.currentPlayers > 1 && match.isJoinedBy(user.id)) {
-                val updatedMatch = match.copy(
+                val leavingProfileName = match.memberProfiles.find { it.userId == user.id }?.name
+                val dropped = match.copy(
                     currentPlayers = match.currentPlayers - 1,
                     status = "Đang tìm người",
                     isUserJoined = false,
-                    participants = match.participants.filterNot { it == user.name || it == "${user.name} (Bạn)" },
+                    participants = match.participants.filterNot {
+                        it == user.name || it == "${user.name} (Bạn)" || (leavingProfileName != null && it.equals(leavingProfileName, true))
+                    },
                     participantIds = match.participantIds.filterNot { it == user.id },
                     memberProfiles = match.memberProfiles.filterNot { it.userId == user.id },
                 )
+                val updatedMatch = promoteWaitlistIfAny(dropped)
                 matchesState[index] = updatedMatch
                 dbHelper?.saveMatch(updatedMatch)
                 if (BadmiFirebaseService.isAvailable) {
@@ -2359,14 +2599,18 @@ object BadmiRepository {
         if (targetUserId == match.hostId) return false
 
         val targetMember = getMatchMembers(match).find { it.userId == targetUserId } ?: return false
+        val origName = match.memberProfiles.find { it.userId == targetUserId }?.name
         val nextCount = (match.currentPlayers - 1).coerceAtLeast(1)
-        val updated = match.copy(
+        val kicked = match.copy(
             currentPlayers = nextCount,
             status = if (match.status == "Đã hủy") "Đã hủy" else "Đang tìm người",
-            participants = match.participants.filterNot { it.equals(targetMember.name, true) },
+            participants = match.participants.filterNot {
+                it.equals(targetMember.name, true) || (origName != null && it.equals(origName, true))
+            },
             participantIds = match.participantIds.filterNot { it == targetUserId },
             memberProfiles = match.memberProfiles.filterNot { it.userId == targetUserId },
         )
+        val updated = if (kicked.status == "Đã hủy") kicked else promoteWaitlistIfAny(kicked)
         matchesState[index] = updated
         dbHelper?.saveMatch(updated)
         if (BadmiFirebaseService.isAvailable) {
@@ -2614,7 +2858,9 @@ object BadmiRepository {
         val curList = (nextMap[reactionKey] ?: emptyList()).toMutableList()
         if (curList.contains(uid)) curList.remove(uid) else curList.add(uid)
         if (curList.isEmpty()) nextMap.remove(reactionKey) else nextMap[reactionKey] = curList
-        matchMessagesState[idx] = msg.copy(reactions = nextMap)
+        val updatedMsg = msg.copy(reactions = nextMap)
+        matchMessagesState[idx] = updatedMsg
+        dbHelper?.saveMatchMessage(updatedMsg, updatedMsg.createdAtMillis)
         return true
     }
 
@@ -2634,6 +2880,9 @@ object BadmiRepository {
         )
         matchMessagesState.add(msg)
         dbHelper?.saveMatchMessage(msg, sortOrd)
+        if (BadmiFirebaseService.isAvailable) {
+            BadmiFirebaseService.saveMatchMessageInCloud(msg)
+        }
         return msg
     }
 
@@ -2678,7 +2927,16 @@ object BadmiRepository {
         }
     }
 
-    fun getAvailableMatches(): List<MatchItem> = matchesState.filter { !it.isFull && it.status != "Đã hủy" }
+    fun isMatchPast(match: MatchItem, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (match.dateKey.isNotBlank()) {
+            val endMs = BadmiDateUtils.bookingEndMillis(match.dateKey, match.time)
+            if (endMs != null) return endMs <= nowMillis
+        }
+        return false
+    }
+
+    fun getAvailableMatches(): List<MatchItem> =
+        matchesState.filter { !it.isFull && it.status != "Đã hủy" && !isMatchPast(it) }
 
     // =========================================================================
     // STATISTICS, MANAGER REVENUE DASHBOARD, VOUCHERS & LOYALTY REDEMPTION
@@ -2743,10 +3001,11 @@ object BadmiRepository {
         includeAllUsers: Boolean = false,
         courtIdFilter: String = "ALL",
     ): List<BookingItem> {
+        if (!includeAllUsers && !isLoggedIn()) return emptyList()
         val currentUser = userProfileState.value
         val showAll = includeAllUsers || currentUser.isManager
         return bookingsState.filter { booking ->
-            val matchesOwner = showAll || booking.userId == currentUser.id || booking.userId.isBlank()
+            val matchesOwner = showAll || booking.userId == currentUser.id
             val matchesCourt = courtIdFilter == "ALL" || booking.courtId == courtIdFilter
             val matchesStatus = status == "Tất cả" || booking.status.equals(status, ignoreCase = true)
             val matchesQuery = query.isBlank() ||

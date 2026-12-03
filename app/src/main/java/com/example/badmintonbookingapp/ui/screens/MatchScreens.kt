@@ -1,9 +1,13 @@
 package com.example.badmintonbookingapp.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,8 +50,11 @@ import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
 import com.example.badmintonbookingapp.util.BadmiLocationHelper
 import com.example.badmintonbookingapp.util.BadmiShareAndNotifyHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,57 +69,60 @@ fun MatchListScreen(
 
     val filters = listOf(
         "Tất cả",
+        "Tuyển gấp",
         "Còn chỗ",
-        "✓ Đã đặt sân",
+        "Đã đặt sân",
         "Hợp trình độ",
         "Đã tham gia",
         "Hôm nay"
     )
+    val isLoggedIn = BadmiData.isLoggedIn
     val currentUser = BadmiData.sampleUser
     val todayKey = BadmiDateUtils.todayKey()
 
-    val displayedMatches = BadmiData.sampleMatches.filter { match ->
-        val matchesSearch = searchQuery.isBlank() ||
-            match.title.contains(searchQuery, ignoreCase = true) ||
-            match.courtName.contains(searchQuery, ignoreCase = true) ||
-            match.hostName.contains(searchQuery, ignoreCase = true)
-        val matchesFormat = selectedFormat == "Tất cả" ||
-            match.format.contains(selectedFormat, ignoreCase = true)
-        val matchesChip = when (selectedFilter) {
-            "Còn chỗ" -> !match.isFull && match.status != "Đã hủy"
-            "✓ Đã đặt sân" -> match.hasVerifiedCourtBooking && match.status != "Đã hủy"
-            "Hợp trình độ" -> BadmiData.isSkillCompatible(currentUser.skillLevel, match.skillLevel)
-            "Đã tham gia" -> match.isJoinedBy(currentUser.id)
-            "Hôm nay" -> match.dateKey == todayKey || match.date.contains("Hôm nay", ignoreCase = true)
-            else -> true
+    val displayedMatches = BadmiData.sampleMatches
+        .filter { match ->
+            val notEndedToday = !BadmiData.repository.isMatchPast(match) || (isLoggedIn && match.isJoinedBy(currentUser.id))
+            val matchesSearch = searchQuery.isBlank() ||
+                match.title.contains(searchQuery, ignoreCase = true) ||
+                match.courtName.contains(searchQuery, ignoreCase = true) ||
+                match.hostName.contains(searchQuery, ignoreCase = true)
+            val matchesFormat = selectedFormat == "Tất cả" ||
+                match.format.contains(selectedFormat, ignoreCase = true)
+            val matchesChip = when (selectedFilter) {
+                "Tuyển gấp" -> match.isUrgent && !match.isFull && match.status != "Đã hủy"
+                "Còn chỗ" -> !match.isFull && match.status != "Đã hủy"
+                "Đã đặt sân" -> match.hasVerifiedCourtBooking && match.status != "Đã hủy"
+                "Hợp trình độ" -> !isLoggedIn || BadmiData.isSkillCompatible(currentUser.skillLevel, match.skillLevel)
+                "Đã tham gia" -> isLoggedIn && match.isJoinedBy(currentUser.id)
+                "Hôm nay" -> match.dateKey == todayKey || match.date.contains("Hôm nay", ignoreCase = true)
+                else -> true
+            }
+            notEndedToday && matchesSearch && matchesFormat && matchesChip
         }
-        matchesSearch && matchesFormat && matchesChip
-    }
+        .sortedWith(compareByDescending<com.example.badmintonbookingapp.model.MatchItem> { it.isUrgent && !it.isFull }.thenBy { it.isFull })
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             BadmiTopBar(
                 title = stringResource(R.string.match_title),
                 subtitle = if (selectedFormat == "Tất cả") {
-                    "Xem hồ sơ trình độ & bắt cặp giao lưu dễ dàng"
+                    "${displayedMatches.size} phòng giao lưu quanh bạn"
                 } else {
-                    "Đang lọc thể thức: $selectedFormat"
+                    "Thể thức: $selectedFormat (${displayedMatches.size} kèo)"
                 },
                 showBack = false
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            BadmiCompactButton(
+                text = stringResource(R.string.match_create),
+                leadingIcon = Icons.Default.Add,
                 onClick = onNavigateToCreateMatch,
-                containerColor = BadmiPrimary,
-                contentColor = BadmiTextWhite,
-                shape = RoundedCornerShape(25.dp),
-                modifier = Modifier.padding(bottom = 72.dp)
-            ) {
-                Icon(imageVector = Icons.Default.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.match_create), fontWeight = FontWeight.Bold)
-            }
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 13.dp)
+            )
         }
     ) { innerPadding ->
         Column(
@@ -120,47 +130,12 @@ fun MatchListScreen(
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
-                .padding(bottom = 80.dp)
         ) {
-            // Compact Highlight Strip
-            Surface(
-                color = BadmiPrimaryLight,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .border(1.dp, BadmiPrimary.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Groups, contentDescription = null, tint = BadmiPrimary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "${displayedMatches.size} phòng ghép kèo đang mở",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BadmiTextAccent
-                            )
-                            Text(
-                                text = "Chạm vào từng thành viên để xem sở trường & ưu nhược điểm",
-                                fontSize = 11.sp,
-                                color = BadmiTextSecondary
-                            )
-                        }
-                    }
-                }
-            }
-
-            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
                 BadmiSearchBar(
                     query = searchQuery,
                     onQueryChange = { searchQuery = it },
-                    placeholder = "Tìm kèo theo quận, tên sân, chủ kèo...",
+                    placeholder = "Tìm kèo theo sân, quận, chủ kèo...",
                     onFilterClick = { showFormatSheet = true }
                 )
             }
@@ -181,28 +156,23 @@ fun MatchListScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
             if (displayedMatches.isEmpty()) {
                 EmptyStateView(
                     title = "Chưa có kèo nào khớp bộ lọc",
-                    subtitle = "Bạn có thể đổi bộ lọc hoặc bấm 'Tạo kèo mới' để mời đồng đội quanh khu vực cùng đánh!"
+                    subtitle = "Thử đổi bộ lọc hoặc bấm 'Tạo kèo mới' để mời đồng đội quanh khu vực cùng đánh!"
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 84.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    displayedMatches.forEach { match ->
+                    items(displayedMatches, key = { it.id }) { match ->
                         MatchSummaryCard(
                             match = match,
                             onClick = { onNavigateToMatchDetail(match.id) }
                         )
                     }
-                    Spacer(modifier = Modifier.height(70.dp))
                 }
             }
         }
@@ -260,7 +230,8 @@ fun MatchDetailScreen(
     onBackClick: () -> Unit,
     onJoinClick: () -> Unit,
     onGoToWaitingRoom: () -> Unit,
-    onRateMatch: () -> Unit
+    onRateMatch: () -> Unit,
+    onRequireLogin: () -> Unit = {}
 ) {
     val match = BadmiData.sampleMatches.find { it.id == matchId } ?: BadmiData.sampleMatches.firstOrNull()
     val context = LocalContext.current
@@ -277,10 +248,11 @@ fun MatchDetailScreen(
         return
     }
 
-    val isJoined = match.isJoinedBy(currentUser.id)
-    val canAccessRoom = BadmiData.canAccessMatchRoom(match.id)
-    val isHostOrManager = match.isHostedBy(currentUser.id, currentUser.name) || currentUser.isManager
-    val alreadyRated = match.hasBeenRatedBy(currentUser.id)
+    val isLoggedIn = BadmiData.isLoggedIn
+    val isJoined = isLoggedIn && match.isJoinedBy(currentUser.id)
+    val canAccessRoom = isLoggedIn && BadmiData.canAccessMatchRoom(match.id)
+    val isHostOrManager = isLoggedIn && (match.isHostedBy(currentUser.id, currentUser.name) || currentUser.isManager)
+    val alreadyRated = isLoggedIn && match.hasBeenRatedBy(currentUser.id)
     val members = BadmiData.getMatchMembers(match)
     val skillCompatible = BadmiData.isSkillCompatible(currentUser.skillLevel, match.skillLevel)
     val conflictingMatch = if (!isJoined) BadmiData.findConflictingMatch(match, currentUser.id) else null
@@ -288,13 +260,16 @@ fun MatchDetailScreen(
     val linkedCourt = BadmiData.sampleCourts.find { it.id == match.courtId || it.name.equals(match.courtName, true) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             BadmiTopBar(
                 title = "Chi tiết kèo ghép trận",
                 subtitle = "${match.format} • ${match.currentPlayers}/${match.maxPlayers} người",
                 onBackClick = onBackClick,
                 actions = {
-                    IconButton(
+                    BadmiTactileIconButton(
+                        icon = Icons.Default.Share,
+                        contentDescription = "Chia sẻ kèo",
                         onClick = {
                             BadmiShareAndNotifyHelper.shareMatchInvite(
                                 context = context,
@@ -302,14 +277,14 @@ fun MatchDetailScreen(
                                 lat = linkedCourt?.latitude,
                                 lng = linkedCourt?.longitude
                             )
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Chia sẻ kèo",
-                            tint = BadmiPrimary
-                        )
-                    }
+                        },
+                        size = 38.dp,
+                        iconSize = 18.dp,
+                        containerColor = BadmiPrimaryLight,
+                        contentColor = BadmiPrimary,
+                        borderColor = BadmiPrimary.copy(alpha = 0.25f),
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
                 }
             )
         },
@@ -341,67 +316,79 @@ fun MatchDetailScreen(
 
                         when {
                             canAccessRoom -> {
-                                Button(
+                                BadmiCompactButton(
+                                    text = "Vào Chat nhóm",
+                                    leadingIcon = Icons.Default.Forum,
                                     onClick = onGoToWaitingRoom,
-                                    shape = RoundedCornerShape(25.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Icon(Icons.Default.Forum, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Vào Chat nhóm", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                }
+                                    cornerRadius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                )
                             }
                             match.status == "Đã hủy" -> {
-                                Button(onClick = {}, enabled = false, shape = RoundedCornerShape(25.dp), modifier = Modifier.height(48.dp)) {
-                                    Text("Kèo đã hủy", fontWeight = FontWeight.Bold)
-                                }
+                                BadmiCompactButton(
+                                    text = "Kèo đã hủy",
+                                    enabled = false,
+                                    onClick = {},
+                                    cornerRadius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                )
                             }
                             match.isFull || match.status == "Sắp diễn ra" -> {
-                                val inWaitlist = match.waitlistIds.contains(currentUser.id)
-                                Button(
+                                val inWaitlist = isLoggedIn && match.waitlistIds.contains(currentUser.id)
+                                BadmiCompactButton(
+                                    text = if (inWaitlist) "Đã trong hàng chờ" else "Vào hàng chờ",
+                                    enabled = !inWaitlist,
+                                    containerColor = BadmiOrange,
                                     onClick = {
-                                        if (!inWaitlist) {
+                                        if (!isLoggedIn) {
+                                            onRequireLogin()
+                                        } else if (!inWaitlist) {
                                             val msg = BadmiData.requestJoinOrWaitlistMatch(match.id)
                                                 .fold(onSuccess = { it }, onFailure = { it.message ?: "Không thể vào hàng chờ" })
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         }
                                     },
-                                    enabled = !inWaitlist,
-                                    shape = RoundedCornerShape(25.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BadmiOrange),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text(if (inWaitlist) "Đã trong hàng chờ" else "Vào hàng chờ", fontWeight = FontWeight.Bold)
-                                }
+                                    cornerRadius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                )
                             }
                             conflictingMatch != null -> {
-                                Button(onClick = {}, enabled = false, shape = RoundedCornerShape(25.dp), modifier = Modifier.height(48.dp)) {
-                                    Text("Trùng khung giờ", fontWeight = FontWeight.Bold)
-                                }
+                                BadmiCompactButton(
+                                    text = "Trùng khung giờ",
+                                    enabled = false,
+                                    onClick = {},
+                                    cornerRadius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                )
                             }
                             match.requiresApproval -> {
-                                val isPending = match.pendingRequestIds.contains(currentUser.id)
-                                Button(
+                                val isPending = isLoggedIn && match.pendingRequestIds.contains(currentUser.id)
+                                BadmiCompactButton(
+                                    text = if (isPending) "Đang chờ duyệt" else "Xin vào phòng",
+                                    enabled = !isPending,
                                     onClick = {
-                                        if (!isPending) {
+                                        if (!isLoggedIn) {
+                                            onRequireLogin()
+                                        } else if (!isPending) {
                                             val msg = BadmiData.requestJoinOrWaitlistMatch(match.id)
                                                 .fold(onSuccess = { it }, onFailure = { it.message ?: "Không thể gửi yêu cầu" })
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         }
                                     },
-                                    enabled = !isPending,
-                                    shape = RoundedCornerShape(25.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text(if (isPending) "Đang chờ duyệt" else "Xin vào phòng", fontWeight = FontWeight.Bold)
-                                }
+                                    cornerRadius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                )
                             }
                             else -> {
-                                Button(
+                                BadmiCompactButton(
+                                    text = if (isJoining) "Đang vào phòng..." else "Tham gia ghép kèo",
+                                    enabled = !isJoining,
                                     onClick = {
-                                        if (isJoining) return@Button
+                                        if (!isLoggedIn) {
+                                            onRequireLogin()
+                                            return@BadmiCompactButton
+                                        }
+                                        if (isJoining) return@BadmiCompactButton
                                         isJoining = true
                                         scope.launch {
                                             BadmiData.joinMatchAtomic(match.id)
@@ -416,17 +403,9 @@ fun MatchDetailScreen(
                                                 }
                                         }
                                     },
-                                    enabled = !isJoining,
-                                    shape = RoundedCornerShape(25.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text(
-                                        text = if (isJoining) "Đang vào phòng..." else "Tham gia ghép kèo",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                }
+                                    cornerRadius = 14.dp,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                                )
                             }
                         }
                     }
@@ -521,7 +500,9 @@ fun MatchDetailScreen(
 
                 if (linkedCourt != null) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(
+                    BadmiOutlinedButton(
+                        text = "Mở Google Maps chỉ đường tới sân",
+                        leadingIcon = Icons.Default.Directions,
                         onClick = {
                             BadmiLocationHelper.openGoogleMapsDirections(
                                 context,
@@ -529,14 +510,8 @@ fun MatchDetailScreen(
                                 linkedCourt.longitude,
                                 linkedCourt.name
                             )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(16.dp), tint = BadmiPrimary)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Mở Google Maps chỉ đường tới sân", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BadmiPrimary)
-                    }
+                        }
+                    )
                 }
 
                 if (match.description.isNotBlank()) {
@@ -650,14 +625,16 @@ fun MatchDetailScreen(
                                         )
                                     }
                                     if (canAccessRoom && member.phone.isNotBlank() && member.userId != currentUser.id) {
-                                        IconButton(
+                                        BadmiTactileIconButton(
+                                            icon = Icons.Default.Phone,
+                                            contentDescription = "Gọi đồng đội",
                                             onClick = { BadmiLocationHelper.openPhoneDialer(context, member.phone) },
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .background(BadmiMintSoft, CircleShape)
-                                        ) {
-                                            Icon(Icons.Default.Phone, contentDescription = "Gọi đồng đội", tint = BadmiPrimary, modifier = Modifier.size(18.dp))
-                                        }
+                                            size = 38.dp,
+                                            iconSize = 18.dp,
+                                            containerColor = BadmiMintSoft,
+                                            contentColor = BadmiPrimary,
+                                            borderColor = BadmiPrimary.copy(alpha = 0.25f)
+                                        )
                                     } else {
                                         Icon(Icons.Default.ChevronRight, contentDescription = null, tint = BadmiTextMuted)
                                     }
@@ -693,21 +670,17 @@ fun MatchDetailScreen(
 
             if (canAccessRoom) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
+                    BadmiOutlinedButton(
+                        text = "Phòng Chat nhóm",
                         onClick = onGoToWaitingRoom,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text("Phòng Chat nhóm", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = onRateMatch,
+                        modifier = Modifier.weight(1f)
+                    )
+                    BadmiOutlinedButton(
+                        text = if (alreadyRated) "Đã đánh giá" else "Đánh giá bạn chơi",
                         enabled = !alreadyRated,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(if (alreadyRated) "Đã đánh giá ✓" else "Đánh giá bạn chơi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                        onClick = onRateMatch,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 if (isHostOrManager && match.status == "Đang tìm người") {
@@ -771,19 +744,20 @@ fun MatchDetailScreen(
                                         Text("${reqMember.skillLevel} • ${reqMember.playStyle}", fontSize = 11.sp, color = BadmiTextSecondary)
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        TextButton(
-                                            onClick = { BadmiData.rejectMatchRequest(match.id, reqMember.userId) }
-                                        ) {
-                                            Text("Từ chối", color = BadmiDanger, fontSize = 12.sp)
-                                        }
-                                        Button(
+                                        BadmiCompactOutlinedButton(
+                                            text = "Từ chối",
+                                            onClick = { BadmiData.rejectMatchRequest(match.id, reqMember.userId) },
+                                            borderColor = BadmiDanger.copy(alpha = 0.4f),
+                                            contentColor = BadmiDangerText,
+                                            cornerRadius = 10.dp,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                                        )
+                                        BadmiCompactButton(
+                                            text = "Duyệt",
                                             onClick = { BadmiData.approveMatchRequest(match.id, reqMember.userId) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Text("Duyệt", fontSize = 12.sp)
-                                        }
+                                            cornerRadius = 10.dp,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                                        )
                                     }
                                 }
                             }
@@ -816,16 +790,16 @@ fun MatchDetailScreen(
                 }
 
                 if (isJoined && match.currentPlayers > 1 && !match.isHostedBy(currentUser.id, currentUser.name)) {
-                    TextButton(
+                    BadmiOutlinedButton(
+                        text = "Rời khỏi kèo đấu này",
+                        borderColor = BadmiDanger,
+                        contentColor = BadmiDangerText,
                         onClick = {
                             if (BadmiData.leaveMatch(match.id)) {
                                 Toast.makeText(context, "Bạn đã rời khỏi kèo đấu", Toast.LENGTH_SHORT).show()
                             }
-                        },
-                        modifier = Modifier.align(Alignment.CenterHorizontally)
-                    ) {
-                        Text("Rời khỏi kèo đấu này", color = BadmiDanger, fontSize = 12.sp)
-                    }
+                        }
+                    )
                 }
             } else {
                 Surface(
@@ -883,10 +857,11 @@ fun MatchDetailScreen(
                 }
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Đóng",
                     onClick = { showTeamBalancerDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) { Text("Đóng") }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             }
         )
     }
@@ -907,32 +882,69 @@ fun MatchDetailScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Đội A", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BadmiPrimary)
                             Text("$scoreA", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(onClick = { if (scoreA > 0) scoreA-- }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("-") }
-                                Button(onClick = { if (scoreA < 30) scoreA++ }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("+") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BadmiTactileIconButton(
+                                    icon = Icons.Default.Remove,
+                                    contentDescription = "Giảm điểm A",
+                                    onClick = { if (scoreA > 0) scoreA-- },
+                                    size = 36.dp,
+                                    iconSize = 18.dp,
+                                    containerColor = BadmiSurface,
+                                    contentColor = BadmiPrimary,
+                                    borderColor = BadmiBorder
+                                )
+                                BadmiTactileIconButton(
+                                    icon = Icons.Default.Add,
+                                    contentDescription = "Tăng điểm A",
+                                    onClick = { if (scoreA < 30) scoreA++ },
+                                    size = 36.dp,
+                                    iconSize = 18.dp,
+                                    containerColor = BadmiPrimary,
+                                    contentColor = Color.White,
+                                    isFilledGradient = true
+                                )
                             }
                         }
                         Text("–", fontSize = 24.sp, fontWeight = FontWeight.Bold)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Đội B", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = BadmiOrange)
                             Text("$scoreB", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                OutlinedButton(onClick = { if (scoreB > 0) scoreB-- }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("-") }
-                                Button(onClick = { if (scoreB < 30) scoreB++ }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("+") }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                BadmiTactileIconButton(
+                                    icon = Icons.Default.Remove,
+                                    contentDescription = "Giảm điểm B",
+                                    onClick = { if (scoreB > 0) scoreB-- },
+                                    size = 36.dp,
+                                    iconSize = 18.dp,
+                                    containerColor = BadmiSurface,
+                                    contentColor = BadmiOrange,
+                                    borderColor = BadmiBorder
+                                )
+                                BadmiTactileIconButton(
+                                    icon = Icons.Default.Add,
+                                    contentDescription = "Tăng điểm B",
+                                    onClick = { if (scoreB < 30) scoreB++ },
+                                    size = 36.dp,
+                                    iconSize = 18.dp,
+                                    containerColor = BadmiOrange,
+                                    contentColor = Color.White,
+                                    isFilledGradient = true
+                                )
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Lưu Set",
                     onClick = {
                         BadmiData.saveMatchSetScore(match.id, scoreA, scoreB)
                         showScoreboardDialog = false
                         Toast.makeText(context, "Đã lưu điểm Set mới!", Toast.LENGTH_SHORT).show()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) { Text("Lưu Set") }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showScoreboardDialog = false }) { Text("Đóng") }
@@ -980,7 +992,8 @@ fun MatchDetailScreen(
                 }
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Gửi vào Chat",
                     onClick = {
                         BadmiData.sendMatchMessage(
                             match.id,
@@ -989,8 +1002,8 @@ fun MatchDetailScreen(
                         showSplitBillDialog = false
                         Toast.makeText(context, "Đã gửi bảng chia tiền vào nhóm!", Toast.LENGTH_SHORT).show()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) { Text("Gửi vào Chat") }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showSplitBillDialog = false }) { Text("Đóng") }
@@ -1094,8 +1107,7 @@ fun MemberProfileBottomSheet(
                         defense = member.skillDefense,
                         netPlay = member.skillNet,
                         footwork = member.skillFootwork,
-                        stamina = member.skillStamina,
-                        modifier = Modifier.size(185.dp)
+                        stamina = member.skillStamina
                     )
                 }
             }
@@ -1247,17 +1259,38 @@ fun CreateMatchScreen(
             }
         )
     }
+    val initialDay = remember(linkedBooking, upcomingDays) {
+        if (linkedBooking != null) upcomingDays.first()
+        else if (BadmiDateUtils.currentHour24() >= 20 && upcomingDays.size > 1) upcomingDays[1]
+        else upcomingDays.first()
+    }
     var selectedDate by remember(linkedBooking) {
-        mutableStateOf(linkedBooking?.date ?: upcomingDays.first().fullLabel)
+        mutableStateOf(linkedBooking?.date ?: initialDay.fullLabel)
     }
     var selectedDateKey by remember(linkedBooking) {
         mutableStateOf(
-            linkedBooking?.dateKey?.ifBlank { upcomingDays.first().dateKey } ?: upcomingDays.first().dateKey
+            linkedBooking?.dateKey?.ifBlank { initialDay.dateKey } ?: initialDay.dateKey
         )
+    }
+    val allPresetTimes = remember {
+        listOf("07:00 - 09:00", "09:00 - 11:00", "15:00 - 17:00", "17:00 - 19:00", "18:00 - 20:00", "19:00 - 21:00", "20:00 - 22:00")
+    }
+    val isSelectedToday = selectedDateKey == BadmiDateUtils.todayKey()
+    val currentHour = BadmiDateUtils.currentHour24()
+    val validTodayTimes = remember(allPresetTimes, currentHour) {
+        allPresetTimes.filter { t ->
+            val startH = BadmiDateUtils.parseHourRange(t)?.first ?: 18
+            startH > currentHour
+        }
     }
     var selectedTime by remember(linkedBooking) {
         mutableStateOf(
-            if (linkedBooking != null) cleanBookingSlotTime(linkedBooking.timeSlot) else "18:00 - 20:00"
+            if (linkedBooking != null) cleanBookingSlotTime(linkedBooking.timeSlot)
+            else if (initialDay.dateKey == BadmiDateUtils.todayKey()) {
+                validTodayTimes.firstOrNull() ?: "18:00 - 20:00"
+            } else {
+                "18:00 - 20:00"
+            }
         )
     }
     var selectedFormat by remember { mutableStateOf("Đánh đôi") }
@@ -1279,12 +1312,13 @@ fun CreateMatchScreen(
     }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val presetTimes = remember(selectedTime) {
-        val base = listOf("07:00 - 09:00", "09:00 - 11:00", "15:00 - 17:00", "17:00 - 19:00", "18:00 - 20:00", "19:00 - 21:00", "20:00 - 22:00")
-        if (base.contains(selectedTime)) base else listOf(selectedTime) + base
+    val presetTimes = remember(selectedTime, isSelectedToday, validTodayTimes) {
+        val base = if (isSelectedToday) validTodayTimes else allPresetTimes
+        if (linkedBooking != null && !base.contains(selectedTime)) listOf(selectedTime) + base else base
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             BadmiTopBar(
                 title = if (linkedBooking != null) "Tuyển bạn cho sân đã đặt" else "Tạo kèo ghép trận mới",
@@ -1311,6 +1345,11 @@ fun CreateMatchScreen(
                             }
                             if (fee == null || fee < 0) {
                                 errorMsg = "Chi phí chia sẻ không hợp lệ"
+                                return@BadmiButton
+                            }
+                            val startH = BadmiDateUtils.parseHourRange(selectedTime)?.first ?: 18
+                            if (linkedBooking == null && selectedDateKey == BadmiDateUtils.todayKey() && startH <= BadmiDateUtils.currentHour24()) {
+                                errorMsg = "Khung giờ hôm nay đã qua. Vui lòng chọn giờ muộn hơn hoặc chọn Ngày mai."
                                 return@BadmiButton
                             }
                             BadmiData.createMatch(
@@ -1340,6 +1379,7 @@ fun CreateMatchScreen(
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
@@ -1397,18 +1437,26 @@ fun CreateMatchScreen(
 
             if (linkedBooking == null) {
                 Text("Ngày & Khung giờ", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+                val selectableDays = if (validTodayTimes.isEmpty()) upcomingDays.drop(1) else upcomingDays
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    upcomingDays.forEach { d ->
+                    selectableDays.forEach { d ->
                         BadmiChip(
                             text = d.fullLabel,
                             isSelected = selectedDateKey == d.dateKey || selectedDate == d.fullLabel,
-                            onClick = { selectedDate = d.fullLabel; selectedDateKey = d.dateKey }
+                            onClick = {
+                                selectedDate = d.fullLabel
+                                selectedDateKey = d.dateKey
+                                errorMsg = null
+                                if (d.dateKey == BadmiDateUtils.todayKey() && validTodayTimes.isNotEmpty() && !validTodayTimes.contains(selectedTime)) {
+                                    selectedTime = validTodayTimes.first()
+                                }
+                            }
                         )
                     }
                 }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     presetTimes.forEach { t ->
-                        BadmiChip(text = t, isSelected = selectedTime == t, onClick = { selectedTime = t })
+                        BadmiChip(text = t, isSelected = selectedTime == t, onClick = { selectedTime = t; errorMsg = null })
                     }
                 }
             }
@@ -1519,23 +1567,48 @@ fun MatchWaitingRoomScreen(
     var showRoomInfoSheet by remember { mutableStateOf(false) }
     var showCreatePollDialog by remember { mutableStateOf(false) }
     var chatInput by remember { mutableStateOf("") }
+    val chatScope = rememberCoroutineScope()
     val chatPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            val savedPath = runCatching {
-                val dir = java.io.File(context.filesDir, "chat_images").apply { mkdirs() }
-                val dest = java.io.File(dir, "chat_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    dest.outputStream().use { output -> input.copyTo(output) }
+            chatScope.launch {
+                val encodedImage = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val decoded = context.contentResolver.openInputStream(uri)?.use { input ->
+                            BitmapFactory.decodeStream(input)
+                        } ?: return@runCatching null
+                        val maxDim = 640f
+                        val scale = minOf(1f, maxDim / maxOf(decoded.width, decoded.height).coerceAtLeast(1))
+                        val scaled = if (scale < 1f) {
+                            Bitmap.createScaledBitmap(
+                                decoded,
+                                (decoded.width * scale).toInt().coerceAtLeast(1),
+                                (decoded.height * scale).toInt().coerceAtLeast(1),
+                                true
+                            )
+                        } else decoded
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 72, baos)
+                        val bytes = baos.toByteArray()
+                        if (scaled !== decoded) decoded.recycle()
+                        if (bytes.size <= 200_000) {
+                            "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        } else {
+                            val dir = java.io.File(context.filesDir, "chat_images").apply { mkdirs() }
+                            val dest = java.io.File(dir, "chat_${System.currentTimeMillis()}.jpg")
+                            dest.writeBytes(bytes)
+                            dest.absolutePath
+                        }
+                    }.getOrNull()
                 }
-                dest.absolutePath
-            }.getOrNull()
-            if (!savedPath.isNullOrBlank()) {
-                BadmiData.sendMatchImageMessage(effectiveMatchId, savedPath, chatInput.trim())
-                chatInput = ""
-            } else {
-                Toast.makeText(context, "Không thể đọc ảnh đã chọn.", Toast.LENGTH_SHORT).show()
+                if (!encodedImage.isNullOrBlank()) {
+                    BadmiData.sendMatchImageMessage(effectiveMatchId, encodedImage, chatInput.trim())
+                    chatInput = ""
+                    Toast.makeText(context, "Đã gửi hình ảnh!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Không thể đọc ảnh đã chọn.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -1570,6 +1643,7 @@ fun MatchWaitingRoomScreen(
     )
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 BadmiTopBar(
@@ -1577,11 +1651,30 @@ fun MatchWaitingRoomScreen(
                     subtitle = "${match?.currentPlayers ?: currentMembers.size}/${match?.maxPlayers ?: 4} thành viên • Bấm avatar xem hồ sơ",
                     onBackClick = onBackClick,
                     actions = {
-                        IconButton(onClick = { showCreatePollDialog = true }) {
-                            Icon(Icons.Default.Poll, contentDescription = "Tạo bình chọn", tint = BadmiPrimary)
-                        }
-                        IconButton(onClick = { showRoomInfoSheet = true }) {
-                            Icon(Icons.Default.Groups, contentDescription = "Thành viên phòng", tint = BadmiPrimary)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(end = 10.dp)
+                        ) {
+                            BadmiTactileIconButton(
+                                icon = Icons.Default.Poll,
+                                contentDescription = "Tạo bình chọn",
+                                onClick = { showCreatePollDialog = true },
+                                size = 38.dp,
+                                iconSize = 18.dp,
+                                containerColor = BadmiSurface,
+                                contentColor = BadmiPrimary,
+                                borderColor = BadmiBorder
+                            )
+                            BadmiTactileIconButton(
+                                icon = Icons.Default.Groups,
+                                contentDescription = "Thành viên phòng",
+                                onClick = { showRoomInfoSheet = true },
+                                size = 38.dp,
+                                iconSize = 18.dp,
+                                containerColor = BadmiPrimaryLight,
+                                contentColor = BadmiPrimary,
+                                borderColor = BadmiPrimary.copy(alpha = 0.25f)
+                            )
                         }
                     }
                 )
@@ -1616,13 +1709,24 @@ fun MatchWaitingRoomScreen(
                             color = Color.White.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text(
-                                text = "⏱ $countdownText",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BadmiMint,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    tint = BadmiMint,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = countdownText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BadmiMint
+                                )
+                            }
                         }
                     }
                 }
@@ -1648,22 +1752,14 @@ fun MatchWaitingRoomScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         quickReplies.forEach { quickText ->
-                            Surface(
-                                color = BadmiPrimaryLight,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .border(1.dp, BadmiPrimary.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { BadmiData.sendMatchMessage(effectiveMatchId, quickText) }
-                            ) {
-                                Text(
-                                    text = quickText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = BadmiTextAccent,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
+                            BadmiCompactOutlinedButton(
+                                text = quickText,
+                                onClick = { BadmiData.sendMatchMessage(effectiveMatchId, quickText) },
+                                borderColor = BadmiPrimary.copy(alpha = 0.28f),
+                                contentColor = BadmiTextAccent,
+                                cornerRadius = 16.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                            )
                         }
                     }
 
@@ -1674,34 +1770,34 @@ fun MatchWaitingRoomScreen(
                             .padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = {
-                                chatPhotoLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .background(BadmiSurfaceVariant, CircleShape)
-                        ) {
-                            Icon(Icons.Default.Image, contentDescription = "Gửi ảnh", tint = BadmiPrimary, modifier = Modifier.size(20.dp))
-                        }
+                        BadmiTactileIconButton(
+                            icon = Icons.Default.Image,
+                            contentDescription = "Gửi ảnh",
+                            onClick = { chatPhotoLauncher.launch("image/*") },
+                            size = 42.dp,
+                            iconSize = 20.dp,
+                            containerColor = BadmiSurfaceVariant,
+                            contentColor = BadmiPrimary,
+                            borderColor = BadmiBorder
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
 
                         if (linkedCourt != null) {
-                            IconButton(
+                            BadmiTactileIconButton(
+                                icon = Icons.Default.AddLocationAlt,
+                                contentDescription = "Gửi địa chỉ sân",
                                 onClick = {
                                     BadmiData.sendMatchMessage(
                                         effectiveMatchId,
                                         "Địa điểm sân: ${linkedCourt.name} (${linkedCourt.address})"
                                     )
                                 },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .background(BadmiSurfaceVariant, CircleShape)
-                            ) {
-                                Icon(Icons.Default.AddLocationAlt, contentDescription = "Gửi địa chỉ sân", tint = BadmiPrimary, modifier = Modifier.size(20.dp))
-                            }
+                                size = 42.dp,
+                                iconSize = 20.dp,
+                                containerColor = BadmiSurfaceVariant,
+                                contentColor = BadmiPrimary,
+                                borderColor = BadmiBorder
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
                         }
 
@@ -1729,27 +1825,22 @@ fun MatchWaitingRoomScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
+                        BadmiTactileIconButton(
+                            icon = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Gửi tin nhắn",
+                            enabled = chatInput.isNotBlank(),
                             onClick = {
                                 if (chatInput.isNotBlank()) {
                                     BadmiData.sendMatchMessage(effectiveMatchId, chatInput)
                                     chatInput = ""
                                 }
                             },
-                            modifier = Modifier
-                                .size(46.dp)
-                                .background(
-                                    Brush.linearGradient(listOf(BadmiPrimary, BadmiMint)),
-                                    CircleShape
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Gửi tin nhắn",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                            size = 46.dp,
+                            iconSize = 20.dp,
+                            containerColor = BadmiPrimary,
+                            contentColor = Color.White,
+                            isFilledGradient = true
+                        )
                     }
                 }
             }
@@ -1906,7 +1997,7 @@ fun MatchWaitingRoomScreen(
                                     horizontalAlignment = Alignment.End,
                                     modifier = Modifier.widthIn(max = 280.dp)
                                 ) {
-                                    Box(
+                                    Column(
                                         modifier = Modifier
                                             .clip(
                                                 RoundedCornerShape(
@@ -1919,21 +2010,25 @@ fun MatchWaitingRoomScreen(
                                             .background(Brush.horizontalGradient(listOf(BadmiPrimaryDark, BadmiPrimary)))
                                             .padding(horizontal = 14.dp, vertical = 10.dp)
                                     ) {
-                                        Text(
-                                            text = msg.message,
-                                            fontSize = 13.5.sp,
-                                            color = Color.White,
-                                            lineHeight = 19.sp
-                                        )
                                         if (msg.imageUri.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(6.dp))
                                             BadmiResImage(
                                                 resName = msg.imageUri,
                                                 contentDescription = "Ảnh trong nhóm",
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .height(140.dp)
+                                                    .height(160.dp)
                                                     .clip(RoundedCornerShape(10.dp))
+                                            )
+                                            if (msg.message.isNotBlank() && msg.message != "Đã gửi 1 hình ảnh") {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                            }
+                                        }
+                                        if (msg.imageUri.isBlank() || msg.message != "Đã gửi 1 hình ảnh") {
+                                            Text(
+                                                text = msg.message,
+                                                fontSize = 13.5.sp,
+                                                color = Color.White,
+                                                lineHeight = 19.sp
                                             )
                                         }
                                     }
@@ -1950,26 +2045,43 @@ fun MatchWaitingRoomScreen(
                                         listOf("LIKE" to "Thích", "BADMI" to "Hay").forEach { (key, label) ->
                                             val count = msg.reactions[key]?.size ?: 0
                                             val reacted = msg.reactions[key]?.contains(currentUser.id) == true
-                                            Text(
-                                                text = if (count > 0) "$label $count" else label,
-                                                fontSize = 10.sp,
-                                                fontWeight = if (reacted) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (reacted) BadmiPrimary else BadmiTextMuted,
-                                                modifier = Modifier.clickable {
-                                                    BadmiData.toggleMessageReaction(effectiveMatchId, msg.id, key)
-                                                }
-                                            )
+                                            Surface(
+                                                color = if (reacted) BadmiPrimaryLight else BadmiSurfaceVariant.copy(alpha = 0.7f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        BadmiData.toggleMessageReaction(effectiveMatchId, msg.id, key)
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = if (count > 0) "$label $count" else label,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = if (reacted) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (reacted) BadmiPrimary else BadmiTextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
                                         }
                                         if (isHostOrManager) {
-                                            Text(
-                                                text = "Ghim",
-                                                fontSize = 10.sp,
-                                                color = BadmiTextMuted,
-                                                modifier = Modifier.clickable {
-                                                    BadmiData.pinMatchMessage(effectiveMatchId, msg.message)
-                                                    Toast.makeText(context, "Đã ghim tin nhắn!", Toast.LENGTH_SHORT).show()
-                                                }
-                                            )
+                                            Surface(
+                                                color = BadmiSurfaceVariant.copy(alpha = 0.7f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        BadmiData.pinMatchMessage(effectiveMatchId, msg.message)
+                                                        Toast.makeText(context, "Đã ghim tin nhắn!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = "Ghim",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = BadmiTextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2030,21 +2142,82 @@ fun MatchWaitingRoomScreen(
                                             )
                                         )
                                     ) {
-                                        Text(
-                                            text = msg.message,
-                                            fontSize = 13.5.sp,
-                                            color = BadmiTextPrimary,
-                                            lineHeight = 19.sp,
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                        )
+                                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                            if (msg.imageUri.isNotBlank()) {
+                                                BadmiResImage(
+                                                    resName = msg.imageUri,
+                                                    contentDescription = "Ảnh đồng đội gửi",
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(160.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                )
+                                                if (msg.message.isNotBlank() && msg.message != "Đã gửi 1 hình ảnh") {
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                }
+                                            }
+                                            if (msg.imageUri.isBlank() || msg.message != "Đã gửi 1 hình ảnh") {
+                                                Text(
+                                                    text = msg.message,
+                                                    fontSize = 13.5.sp,
+                                                    color = BadmiTextPrimary,
+                                                    lineHeight = 19.sp
+                                                )
+                                            }
+                                        }
                                     }
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = msg.timeText,
-                                        fontSize = 10.sp,
-                                        color = BadmiTextMuted,
-                                        modifier = Modifier.padding(start = 4.dp)
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(start = 4.dp, top = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = msg.timeText,
+                                            fontSize = 10.sp,
+                                            color = BadmiTextMuted
+                                        )
+                                        listOf("LIKE" to "Thích", "BADMI" to "Hay").forEach { (key, label) ->
+                                            val count = msg.reactions[key]?.size ?: 0
+                                            val reacted = msg.reactions[key]?.contains(currentUser.id) == true
+                                            Surface(
+                                                color = if (reacted) BadmiPrimaryLight else BadmiSurfaceVariant.copy(alpha = 0.7f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        BadmiData.toggleMessageReaction(effectiveMatchId, msg.id, key)
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = if (count > 0) "$label $count" else label,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = if (reacted) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (reacted) BadmiPrimary else BadmiTextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        if (isHostOrManager) {
+                                            Surface(
+                                                color = BadmiSurfaceVariant.copy(alpha = 0.7f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        BadmiData.pinMatchMessage(effectiveMatchId, msg.message)
+                                                        Toast.makeText(context, "Đã ghim tin nhắn!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = "Ghim",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = BadmiTextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2100,14 +2273,16 @@ fun MatchWaitingRoomScreen(
                                 )
                             }
                             if (member.phone.isNotBlank() && member.userId != currentUser.id) {
-                                IconButton(
+                                BadmiTactileIconButton(
+                                    icon = Icons.Default.Phone,
+                                    contentDescription = "Gọi",
                                     onClick = { BadmiLocationHelper.openPhoneDialer(context, member.phone) },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .background(BadmiMintSoft, CircleShape)
-                                ) {
-                                    Icon(Icons.Default.Phone, contentDescription = "Gọi", tint = BadmiPrimary, modifier = Modifier.size(16.dp))
-                                }
+                                    size = 36.dp,
+                                    iconSize = 17.dp,
+                                    containerColor = BadmiMintSoft,
+                                    contentColor = BadmiPrimary,
+                                    borderColor = BadmiPrimary.copy(alpha = 0.25f)
+                                )
                             }
                         }
                     }
@@ -2164,7 +2339,9 @@ fun MatchWaitingRoomScreen(
                 }
             },
             confirmButton = {
-                Button(
+                BadmiCompactButton(
+                    text = "Đăng bình chọn",
+                    enabled = pollQuestion.isNotBlank() && opt1.isNotBlank() && opt2.isNotBlank(),
                     onClick = {
                         val opts = listOf(opt1.trim(), opt2.trim()).filter { it.isNotBlank() }
                         if (pollQuestion.isNotBlank() && opts.size >= 2) {
@@ -2173,9 +2350,8 @@ fun MatchWaitingRoomScreen(
                             Toast.makeText(context, "Đã tạo bình chọn nhóm!", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    enabled = pollQuestion.isNotBlank() && opt1.isNotBlank() && opt2.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = BadmiPrimary)
-                ) { Text("Đăng bình chọn") }
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showCreatePollDialog = false }) { Text("Hủy") }
@@ -2216,6 +2392,7 @@ fun MatchRatingScreen(
     var selectedTags by remember { mutableStateOf(setOf("Đúng giờ", "Thân thiện")) }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
         topBar = {
             BadmiTopBar(
                 title = "Đánh giá kèo & Bạn chơi",
@@ -2235,13 +2412,21 @@ fun MatchRatingScreen(
                     BadmiButton(
                         text = "Gửi đánh giá uy tín",
                         onClick = {
-                            BadmiData.rateMatch(matchId, rating.toDouble(), reviewText, selectedTags.toList())
-                            Toast.makeText(
-                                context,
-                                "Cảm ơn bạn! Đã cập nhật số trận & tỷ lệ đúng giờ cho kèo đấu.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            onSubmitRating()
+                            val ok = BadmiData.rateMatch(matchId, rating.toDouble(), reviewText, selectedTags.toList())
+                            if (ok) {
+                                Toast.makeText(
+                                    context,
+                                    "Cảm ơn bạn! Đã cập nhật số trận & tỷ lệ đúng giờ cho kèo đấu.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                onSubmitRating()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "Bạn đã đánh giá kèo này rồi hoặc chưa tham gia phòng kèo.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     )
                 }
@@ -2253,6 +2438,7 @@ fun MatchRatingScreen(
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),

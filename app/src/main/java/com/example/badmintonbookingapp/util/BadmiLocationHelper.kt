@@ -85,27 +85,51 @@ object BadmiLocationHelper {
         fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, tokenSource.token)
             .addOnSuccessListener { location ->
                 if (location != null) {
-                    onResult(
-                        UserLocationState(
-                            latitude = location.latitude,
-                            longitude = location.longitude,
-                            isRealGps = true,
-                            statusLabel = "Đã định vị GPS của bạn"
+                    val distFromHcm = calculateDistanceKm(location.latitude, location.longitude, DEFAULT_LAT, DEFAULT_LNG)
+                    if (distFromHcm > 80.0) {
+                        onResult(
+                            UserLocationState(
+                                latitude = DEFAULT_LAT,
+                                longitude = DEFAULT_LNG,
+                                isRealGps = false,
+                                statusLabel = "Trung tâm TP.HCM (mô phỏng khoảng cách)"
+                            )
                         )
-                    )
+                    } else {
+                        onResult(
+                            UserLocationState(
+                                latitude = location.latitude,
+                                longitude = location.longitude,
+                                isRealGps = true,
+                                statusLabel = "Đã định vị GPS của bạn"
+                            )
+                        )
+                    }
                 } else {
                     // Fallback to last known location if fresh fix is temporarily unavailable
                     fusedClient.lastLocation
                         .addOnSuccessListener { lastLoc ->
                             if (lastLoc != null) {
-                                onResult(
-                                    UserLocationState(
-                                        latitude = lastLoc.latitude,
-                                        longitude = lastLoc.longitude,
-                                        isRealGps = true,
-                                        statusLabel = "Vị trí GPS gần nhất"
+                                val distFromHcm = calculateDistanceKm(lastLoc.latitude, lastLoc.longitude, DEFAULT_LAT, DEFAULT_LNG)
+                                if (distFromHcm > 80.0) {
+                                    onResult(
+                                        UserLocationState(
+                                            latitude = DEFAULT_LAT,
+                                            longitude = DEFAULT_LNG,
+                                            isRealGps = false,
+                                            statusLabel = "Trung tâm TP.HCM (mô phỏng khoảng cách)"
+                                        )
                                     )
-                                )
+                                } else {
+                                    onResult(
+                                        UserLocationState(
+                                            latitude = lastLoc.latitude,
+                                            longitude = lastLoc.longitude,
+                                            isRealGps = true,
+                                            statusLabel = "Vị trí GPS gần nhất"
+                                        )
+                                    )
+                                }
                             } else {
                                 onResult(
                                     UserLocationState(

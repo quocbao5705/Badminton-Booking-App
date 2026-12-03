@@ -236,6 +236,7 @@ object BadmiData {
         BadmiRepository.unlockSlotByManager(courtId, courtNumber, dateKey, timeSlot)
 
     fun updateCourtFilter(filter: CourtFilterCriteria) = BadmiRepository.updateCourtFilter(filter)
+    fun getSearchSuggestions(query: String): List<String> = BadmiRepository.getSearchSuggestions(query)
     fun searchCourts(filter: CourtFilterCriteria): List<Court> = BadmiRepository.searchCourts(filter)
     fun getSortedCourts(sortBy: CourtSortOption = CourtSortOption.DISTANCE): List<Court> = BadmiRepository.getSortedCourts(sortBy)
     fun getNearbyCourts(maxDistanceKm: Double = 3.5): List<Court> = BadmiRepository.getNearbyCourts(maxDistanceKm)
@@ -299,6 +300,7 @@ object BadmiData {
     fun getCancelPolicy(bookingId: String): CancelPolicy = BadmiRepository.getCancelPolicy(bookingId)
     fun validateBookingDraft(): String? = BadmiRepository.validateBookingDraft()
     fun getBookingById(id: String): BookingItem? = BadmiRepository.getBookingById(id)
+    fun getUpcomingBookings(): List<BookingItem> = BadmiRepository.getUpcomingBookings()
     fun getActiveBookingsCount(): Int = BadmiRepository.getActiveBookingsCount()
     fun getTotalAmountSpent(): Int = BadmiRepository.getTotalAmountSpent()
     fun getUserStatisticsSummary(): UserStatsSummary = BadmiRepository.getUserStatisticsSummary()
