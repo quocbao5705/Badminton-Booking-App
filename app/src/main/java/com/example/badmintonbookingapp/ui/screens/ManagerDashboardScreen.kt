@@ -335,7 +335,7 @@ private fun ManagerBookingsListTab(
                             }
                             TextButton(
                                 onClick = {
-                                    BadmiData.cancelBooking(bk.id, "Quản lý hủy theo yêu cầu khách")
+                                    BadmiData.cancelBooking(bk.id, "Quản lý hủy theo yêu cầu khách", byManager = true)
                                     Toast.makeText(context, "Đã hủy lịch ${bk.bookingCode}", Toast.LENGTH_SHORT).show()
                                 }
                             ) {

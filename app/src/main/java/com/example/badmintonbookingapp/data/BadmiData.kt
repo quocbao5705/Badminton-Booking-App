@@ -5,6 +5,7 @@ import com.example.badmintonbookingapp.model.AppSettings
 import com.example.badmintonbookingapp.model.BookingAddOnOption
 import com.example.badmintonbookingapp.model.BookingDraft
 import com.example.badmintonbookingapp.model.BookingItem
+import com.example.badmintonbookingapp.model.CancelPolicy
 import com.example.badmintonbookingapp.model.CartItem
 import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtFilterCriteria
@@ -148,7 +149,10 @@ object BadmiData {
     fun confirmBookingPayment(bookingId: String): Boolean = BadmiRepository.confirmBookingPayment(bookingId)
     fun completeBooking(bookingId: String): Boolean = BadmiRepository.completeBooking(bookingId)
     fun checkInBookingByCodeOrQr(rawCode: String): Result<BookingItem> = BadmiRepository.checkInBookingByCodeOrQr(rawCode)
-    fun cancelBooking(bookingId: String, reason: String = ""): Boolean = BadmiRepository.cancelBooking(bookingId, reason)
+    fun cancelBooking(bookingId: String, reason: String = "", byManager: Boolean = false): Boolean =
+        BadmiRepository.cancelBooking(bookingId, reason, byManager)
+    fun getCancelPolicy(bookingId: String): CancelPolicy = BadmiRepository.getCancelPolicy(bookingId)
+    fun validateBookingDraft(): String? = BadmiRepository.validateBookingDraft()
     fun getBookingById(id: String): BookingItem? = BadmiRepository.getBookingById(id)
     fun getActiveBookingsCount(): Int = BadmiRepository.getActiveBookingsCount()
     fun getTotalAmountSpent(): Int = BadmiRepository.getTotalAmountSpent()

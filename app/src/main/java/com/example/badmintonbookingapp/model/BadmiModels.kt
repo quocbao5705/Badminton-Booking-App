@@ -72,6 +72,30 @@ data class BookingDraft(
     val grossAmount: Int get() = rawAmount + addOnAmount
 }
 
+/**
+ * Mục đích của một lần thanh toán. Thay cho chuỗi "booking" / "shop" truyền tay trước đây
+ * để trình biên dịch bắt lỗi gõ sai. [routeValue] giữ nguyên giá trị cũ nên route không đổi.
+ */
+enum class PaymentPurpose(val routeValue: String) {
+    COURT_BOOKING("booking"),
+    SHOP_ORDER("shop");
+
+    companion object {
+        fun fromRoute(value: String?): PaymentPurpose =
+            entries.firstOrNull { it.routeValue == value } ?: COURT_BOOKING
+    }
+}
+
+/** Kết quả áp dụng chính sách hủy lịch "hủy trước 4 tiếng được hoàn 100%". */
+enum class CancelPolicy {
+    /** Còn từ 4 tiếng trở lên trước giờ chơi: hoàn 100%. */
+    FULL_REFUND,
+    /** Còn dưới 4 tiếng: vẫn được hủy để nhả sân nhưng không hoàn tiền. */
+    NO_REFUND,
+    /** Đã tới giờ chơi hoặc lịch không còn ở trạng thái "Sắp tới": không cho hủy. */
+    NOT_ALLOWED,
+}
+
 data class MatchItem(
     val id: String,
     val title: String,

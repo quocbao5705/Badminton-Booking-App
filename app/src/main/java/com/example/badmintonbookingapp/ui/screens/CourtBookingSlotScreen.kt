@@ -424,7 +424,14 @@ fun BookingSummaryScreen(
                     BadmiButton(
                         text = "Chọn phương thức thanh toán →",
                         enabled = draft.selectedSlots.isNotEmpty(),
-                        onClick = { onProceedToPayment(draft.finalAmount) }
+                        onClick = {
+                            val error = BadmiData.validateBookingDraft()
+                            if (error != null) {
+                                Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                            } else {
+                                onProceedToPayment(draft.finalAmount)
+                            }
+                        }
                     )
                 }
             }

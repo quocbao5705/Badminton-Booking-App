@@ -1,6 +1,7 @@
 package com.example.badmintonbookingapp.ui.navigation
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -26,6 +28,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.badmintonbookingapp.BuildConfig
+import com.example.badmintonbookingapp.model.CancelPolicy
+import com.example.badmintonbookingapp.model.PaymentPurpose
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.screens.*
 import com.example.badmintonbookingapp.ui.theme.*
@@ -49,11 +53,12 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector?
     }
     object BookingSummary : Screen("booking_summary", "Xác nhận đặt")
     object PaymentMethod : Screen("payment_method/{amount}/{flowType}", "Phương thức thanh toán") {
-        fun createRoute(amount: Int, flowType: String = "booking") = "payment_method/$amount/$flowType"
+        fun createRoute(amount: Int, purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING) =
+            "payment_method/$amount/${purpose.routeValue}"
     }
     object PaymentQr : Screen("payment_qr/{amount}/{flowType}/{method}", "Thanh toán QR") {
-        fun createRoute(amount: Int, flowType: String, method: String) =
-            "payment_qr/$amount/$flowType/${Uri.encode(method)}"
+        fun createRoute(amount: Int, purpose: PaymentPurpose, method: String) =
+            "payment_qr/$amount/${purpose.routeValue}/${Uri.encode(method)}"
     }
     object BookingSuccess : Screen("booking_success/{bookingId}", "Đặt sân thành công!") {
         fun createRoute(bookingId: String) = "booking_success/$bookingId"
@@ -120,6 +125,7 @@ fun BadmiAppScaffold(
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val context = LocalContext.current
 
     var showCancelDialog by remember { mutableStateOf(false) }
     var cancelTargetBookingId by remember { mutableStateOf("") }
@@ -216,7 +222,14 @@ fun BadmiAppScaffold(
                     bookingId = cancelTargetBookingId,
                     onDismiss = { showCancelDialog = false },
                     onConfirmCancel = { reason ->
-                        viewModel.cancelBooking(cancelTargetBookingId, reason)
+                        val policy = viewModel.getCancelPolicy(cancelTargetBookingId)
+                        val canceled = viewModel.cancelBooking(cancelTargetBookingId, reason)
+                        val message = when {
+                            !canceled -> "Không thể hủy lịch này (đã tới giờ chơi hoặc đã hủy trước đó)."
+                            policy == CancelPolicy.FULL_REFUND -> "Đã hủy lịch, bạn được hoàn 100%."
+                            else -> "Đã hủy lịch. Hủy sát giờ (dưới 4 tiếng) nên không được hoàn tiền."
+                        }
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                         showCancelDialog = false
                         navController.navigate(Screen.Bookings.route) {
                             popUpTo(Screen.Home.route) { saveState = true }
@@ -363,7 +376,7 @@ fun BadmiNavHost(
             BookingSummaryScreen(
                 onBackClick = { navController.popBackStack() },
                 onProceedToPayment = { finalAmount ->
-                    navController.navigate(Screen.PaymentMethod.createRoute(finalAmount, "booking"))
+                    navController.navigate(Screen.PaymentMethod.createRoute(finalAmount, PaymentPurpose.COURT_BOOKING))
                 }
             )
         }
@@ -376,13 +389,13 @@ fun BadmiNavHost(
             )
         ) { backStackEntry ->
             val amount = backStackEntry.arguments?.getInt("amount") ?: 0
-            val flowType = backStackEntry.arguments?.getString("flowType") ?: "booking"
+            val purpose = PaymentPurpose.fromRoute(backStackEntry.arguments?.getString("flowType"))
             PaymentMethodScreen(
                 totalAmount = amount,
-                flowType = flowType,
+                purpose = purpose,
                 onBackClick = { navController.popBackStack() },
                 onProceedToQr = { methodLabel ->
-                    navController.navigate(Screen.PaymentQr.createRoute(amount, flowType, methodLabel))
+                    navController.navigate(Screen.PaymentQr.createRoute(amount, purpose, methodLabel))
                 },
                 onCashBookingConfirmed = { bookingId ->
                     navController.navigate(Screen.BookingSuccess.createRoute(bookingId))
@@ -402,12 +415,12 @@ fun BadmiNavHost(
             )
         ) { backStackEntry ->
             val amount = backStackEntry.arguments?.getInt("amount") ?: 0
-            val flowType = backStackEntry.arguments?.getString("flowType") ?: "booking"
+            val purpose = PaymentPurpose.fromRoute(backStackEntry.arguments?.getString("flowType"))
             val method = Uri.decode(backStackEntry.arguments?.getString("method") ?: "Chuyển khoản VietQR 24/7")
             PaymentQrScreen(
                 amount = amount,
                 methodLabel = method,
-                flowType = flowType,
+                purpose = purpose,
                 onBackClick = { navController.popBackStack() },
                 onBookingConfirmed = { bookingId ->
                     navController.navigate(Screen.BookingSuccess.createRoute(bookingId))
@@ -568,7 +581,7 @@ fun BadmiNavHost(
                     }
                 },
                 onCheckout = { totalAmount ->
-                    navController.navigate(Screen.PaymentMethod.createRoute(totalAmount, "shop"))
+                    navController.navigate(Screen.PaymentMethod.createRoute(totalAmount, PaymentPurpose.SHOP_ORDER))
                 }
             )
         }
@@ -690,8 +703,8 @@ fun FigmaScreensExplorer(
             Pair("Chi tiết sân", Screen.CourtDetail.createRoute("court_1")),
             Pair("Chọn giờ & Khung giờ đặt", Screen.CourtBookingSlot.createRoute("court_1")),
             Pair("Xác nhận đặt sân & Thuê thêm", Screen.BookingSummary.route),
-            Pair("Phương thức thanh toán", Screen.PaymentMethod.createRoute(220000, "booking")),
-            Pair("Thanh toán VietQR Napas", Screen.PaymentQr.createRoute(220000, "booking", "VietQR")),
+            Pair("Phương thức thanh toán", Screen.PaymentMethod.createRoute(220000, PaymentPurpose.COURT_BOOKING)),
+            Pair("Thanh toán VietQR Napas", Screen.PaymentQr.createRoute(220000, PaymentPurpose.COURT_BOOKING, "VietQR")),
             Pair("Đặt sân thành công!", Screen.BookingSuccess.createRoute("bk_1")),
             Pair("Lịch hẹn ra sân", Screen.Bookings.route),
             Pair("Chi tiết lịch đặt (QR Check-in)", Screen.BookingDetailQr.createRoute("bk_1"))

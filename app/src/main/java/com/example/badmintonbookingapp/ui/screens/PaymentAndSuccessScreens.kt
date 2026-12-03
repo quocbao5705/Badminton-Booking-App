@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.badmintonbookingapp.data.BadmiData
+import com.example.badmintonbookingapp.model.PaymentPurpose
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
 import kotlinx.coroutines.delay
@@ -34,7 +35,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun PaymentMethodScreen(
     totalAmount: Int,
-    flowType: String = "booking", // "booking" or "shop"
+    purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
     onBackClick: () -> Unit,
     onProceedToQr: (methodLabel: String) -> Unit,
     onCashBookingConfirmed: (bookingId: String) -> Unit = {},
@@ -56,7 +57,7 @@ fun PaymentMethodScreen(
         topBar = {
             BadmiTopBar(
                 title = "Phương thức thanh toán",
-                subtitle = if (flowType == "shop") "Thanh toán đơn hàng BadmiStore" else "Thanh toán an toàn & bảo mật",
+                subtitle = if (purpose == PaymentPurpose.SHOP_ORDER) "Thanh toán đơn hàng BadmiStore" else "Thanh toán an toàn & bảo mật",
                 onBackClick = onBackClick
             )
         },
@@ -88,15 +89,15 @@ fun PaymentMethodScreen(
                     BadmiButton(
                         text = when {
                             isProcessing -> "Đang giữ khung giờ..."
-                            selectedMethodKey == "cash" && flowType == "booking" -> "Xác nhận giữ sân ngay →"
-                            selectedMethodKey == "cod" && flowType == "shop" -> "Xác nhận đặt hàng COD →"
+                            selectedMethodKey == "cash" && purpose == PaymentPurpose.COURT_BOOKING -> "Xác nhận giữ sân ngay →"
+                            selectedMethodKey == "cod" && purpose == PaymentPurpose.SHOP_ORDER -> "Xác nhận đặt hàng COD →"
                             else -> "Tiến hành thanh toán QR →"
                         },
                         enabled = !isProcessing,
                         onClick = {
                             val label = methodLabels[selectedMethodKey] ?: "Chuyển khoản VietQR 24/7"
                             when {
-                                selectedMethodKey == "cash" && flowType == "booking" -> {
+                                selectedMethodKey == "cash" && purpose == PaymentPurpose.COURT_BOOKING -> {
                                     isProcessing = true
                                     scope.launch {
                                         BadmiData.confirmDraftBookingAtomic(label)
@@ -110,7 +111,7 @@ fun PaymentMethodScreen(
                                             }
                                     }
                                 }
-                                selectedMethodKey == "cod" && flowType == "shop" -> {
+                                selectedMethodKey == "cod" && purpose == PaymentPurpose.SHOP_ORDER -> {
                                     val subtotal = BadmiData.getCartTotal()
                                     val bestVoucher = BadmiData.getSelectedVoucher()?.takeIf { it.isValidFor(subtotal, "SHOP") }
                                     val order = BadmiData.placeOrder(
@@ -179,7 +180,7 @@ fun PaymentMethodScreen(
                 color = BadmiTextPrimary
             )
 
-            if (flowType == "booking") {
+            if (purpose == PaymentPurpose.COURT_BOOKING) {
                 PaymentOptionCard(
                     title = "Thanh toán tại quầy lễ tân sân",
                     subtitle = "Giữ chỗ tối đa 30 phút trước giờ bắt đầu (Chờ thu tại sân)",
@@ -275,7 +276,7 @@ fun PaymentOptionCard(
 fun PaymentQrScreen(
     amount: Int,
     methodLabel: String = "Chuyển khoản VietQR 24/7",
-    flowType: String = "booking",
+    purpose: PaymentPurpose = PaymentPurpose.COURT_BOOKING,
     onBackClick: () -> Unit,
     onBookingConfirmed: (bookingId: String) -> Unit,
     onOrderConfirmed: (orderId: String) -> Unit = {}
@@ -286,8 +287,8 @@ fun PaymentQrScreen(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val user = BadmiData.sampleUser
-    val refCode = remember(amount, flowType) {
-        val prefix = if (flowType == "shop") "ORD" else "BMSP"
+    val refCode = remember(amount, purpose) {
+        val prefix = if (purpose == PaymentPurpose.SHOP_ORDER) "ORD" else "BMSP"
         "$prefix${(1000..9999).random()}"
     }
     val vietQrPayload = remember(amount, refCode) {
@@ -329,7 +330,7 @@ fun PaymentQrScreen(
                         text = if (isSubmitting) "Đang xác nhận giao dịch..." else "Tôi đã chuyển khoản thành công",
                         enabled = secondsLeft > 0 && !isSubmitting,
                         onClick = {
-                            if (flowType == "shop") {
+                            if (purpose == PaymentPurpose.SHOP_ORDER) {
                                 val subtotal = BadmiData.getCartTotal()
                                 val bestVoucher = BadmiData.getSelectedVoucher()?.takeIf { it.isValidFor(subtotal, "SHOP") }
                                 val order = BadmiData.placeOrder(

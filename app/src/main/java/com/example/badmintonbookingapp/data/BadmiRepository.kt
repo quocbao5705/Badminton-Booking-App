@@ -7,6 +7,7 @@ import com.example.badmintonbookingapp.model.AppSettings
 import com.example.badmintonbookingapp.model.BookingAddOnOption
 import com.example.badmintonbookingapp.model.BookingDraft
 import com.example.badmintonbookingapp.model.BookingItem
+import com.example.badmintonbookingapp.model.CancelPolicy
 import com.example.badmintonbookingapp.model.CartItem
 import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtFilterCriteria
@@ -135,6 +136,28 @@ object BadmiDateUtils {
     fun currentTimeHm(): String = SimpleDateFormat("HH:mm", Locale.US).format(Calendar.getInstance().time)
     fun currentDateTimeText(): String = SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.US).format(Calendar.getInstance().time)
     fun currentHour24(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+
+    /**
+     * Thời điểm bắt đầu chơi (epoch millis) từ dateKey "yyyy-MM-dd" và khung giờ "HH:mm - HH:mm".
+     * Trả về null nếu thiếu ngày hoặc sai định dạng (ví dụ dữ liệu mẫu cũ không có dateKey).
+     */
+    fun bookingStartMillis(dateKey: String, timeSlot: String): Long? {
+        if (dateKey.isBlank()) return null
+        val startText = timeSlot.trim().substringBefore(" ").substringBefore("-").trim()
+        val hour = startText.substringBefore(":").toIntOrNull() ?: return null
+        val minute = startText.substringAfter(":", "0").toIntOrNull() ?: 0
+        if (hour !in 0..23 || minute !in 0..59) return null
+        val day = runCatching {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(dateKey)
+        }.getOrNull() ?: return null
+        return Calendar.getInstance().apply {
+            time = day
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
 }
 
 object BadmiRepository {
@@ -1052,8 +1075,27 @@ object BadmiRepository {
     /**
      * Cloud-atomic booking confirmation (prevents multi-device race double-booking via Firestore Transaction).
      */
+    /**
+     * Kiểm tra bản nháp trước khi tạo lịch: phải có khung giờ và không khung nào đã trôi qua
+     * (trường hợp người dùng để màn hình mở lâu rồi mới thanh toán). Trả về thông báo lỗi hoặc null.
+     */
+    fun validateBookingDraft(
+        draft: BookingDraft = bookingDraftState.value,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): String? {
+        if (draft.selectedSlots.isEmpty()) return "Bạn chưa chọn khung giờ nào."
+        if (draft.finalAmount < 0) return "Số tiền thanh toán không hợp lệ."
+        val pastSlot = draft.selectedSlots.firstOrNull { slot ->
+            val start = BadmiDateUtils.bookingStartMillis(draft.dateKey, slot)
+            start != null && start <= nowMillis
+        }
+        if (pastSlot != null) return "Khung giờ $pastSlot đã qua, vui lòng chọn lại khung giờ khác."
+        return null
+    }
+
     suspend fun confirmDraftBookingAtomic(paymentMethod: String): Result<BookingItem> {
         val draft = bookingDraftState.value
+        validateBookingDraft(draft)?.let { return Result.failure(IllegalStateException(it)) }
         val formattedTime = formatSelectedSlotsLabel(draft.selectedSlots)
         val duration = draft.selectedSlots.size.coerceAtLeast(1)
         val extrasText = BadmiSeedData.bookingAddOns
@@ -1097,6 +1139,7 @@ object BadmiRepository {
 
     fun confirmDraftBooking(paymentMethod: String): BookingItem {
         val draft = bookingDraftState.value
+        validateBookingDraft(draft)?.let { throw IllegalStateException(it) }
         val formattedTime = formatSelectedSlotsLabel(draft.selectedSlots)
         val duration = draft.selectedSlots.size.coerceAtLeast(1)
         val extrasText = BadmiSeedData.bookingAddOns
@@ -1356,15 +1399,58 @@ object BadmiRepository {
         return Result.success(getBookingById(target.id) ?: target)
     }
 
-    fun cancelBooking(bookingId: String, reason: String = ""): Boolean {
+    /** Số tiếng tối thiểu trước giờ chơi để được hoàn 100% khi hủy. */
+    const val CANCEL_FULL_REFUND_HOURS = 4
+
+    /**
+     * Áp dụng chính sách hủy cho một lịch đặt tại thời điểm [nowMillis].
+     * - Lịch không còn "Sắp tới" hoặc đã tới giờ chơi -> NOT_ALLOWED.
+     * - Còn >= 4 tiếng -> FULL_REFUND; còn < 4 tiếng -> NO_REFUND.
+     * Lịch thiếu dateKey (dữ liệu mẫu cũ) được coi là còn xa giờ chơi.
+     */
+    fun getCancelPolicy(booking: BookingItem, nowMillis: Long = System.currentTimeMillis()): CancelPolicy {
+        if (!booking.canBeCanceled) return CancelPolicy.NOT_ALLOWED
+        val start = BadmiDateUtils.bookingStartMillis(booking.dateKey, booking.timeSlot)
+            ?: return CancelPolicy.FULL_REFUND
+        val remaining = start - nowMillis
+        return when {
+            remaining <= 0L -> CancelPolicy.NOT_ALLOWED
+            remaining >= CANCEL_FULL_REFUND_HOURS * 60L * 60L * 1000L -> CancelPolicy.FULL_REFUND
+            else -> CancelPolicy.NO_REFUND
+        }
+    }
+
+    fun getCancelPolicy(bookingId: String, nowMillis: Long = System.currentTimeMillis()): CancelPolicy {
+        val booking = getBookingById(bookingId) ?: return CancelPolicy.NOT_ALLOWED
+        return getCancelPolicy(booking, nowMillis)
+    }
+
+    /**
+     * Hủy lịch theo chính sách 4 tiếng. Quản lý hủy hộ khách ([byManager] = true) thì luôn hoàn 100%.
+     * Trả về false nếu không tìm thấy lịch hoặc chính sách không cho hủy.
+     */
+    fun cancelBooking(
+        bookingId: String,
+        reason: String = "",
+        byManager: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
         val index = bookingsState.indexOfFirst { it.id == bookingId }
         if (index != -1) {
             val item = bookingsState[index]
-            if (item.status != "Đã hủy") {
-                val refundStatus = if (item.paymentStatus == "Chờ thu tại sân") {
-                    "Đã hủy giữ chỗ"
-                } else {
-                    "Đã hoàn tiền 100%"
+            val policy = if (byManager) {
+                if (item.canBeCanceled) CancelPolicy.FULL_REFUND else CancelPolicy.NOT_ALLOWED
+            } else {
+                getCancelPolicy(item, nowMillis)
+            }
+            if (policy != CancelPolicy.NOT_ALLOWED) {
+                val refundStatus = when {
+                    item.paymentStatus == "Chờ thu tại sân" -> "Đã hủy giữ chỗ"
+                    policy == CancelPolicy.FULL_REFUND -> "Đã hoàn tiền 100%"
+                    else -> "Không hoàn tiền (hủy sát giờ)"
+                }
+                if (policy == CancelPolicy.FULL_REFUND) {
+                    item.voucherCode?.let { restoreVoucherUse(it) }
                 }
                 val updated = item.copy(
                     status = "Đã hủy",
@@ -1938,6 +2024,19 @@ object BadmiRepository {
             BadmiFirebaseService.saveVoucherInCloud(promo)
         }
         return Result.success(vouchersState.first { it.code == promo.code })
+    }
+
+    /** Trả lại 1 lượt dùng voucher khi lịch đặt được hủy và hoàn tiền 100%. */
+    private fun restoreVoucherUse(code: String) {
+        val idx = vouchersState.indexOfFirst { it.code.equals(code, ignoreCase = true) }
+        if (idx != -1) {
+            val updated = vouchersState[idx].copy(remainingUses = vouchersState[idx].remainingUses + 1)
+            vouchersState[idx] = updated
+            dbHelper?.syncVouchers(vouchersState)
+            if (BadmiFirebaseService.isAvailable) {
+                BadmiFirebaseService.saveVoucherInCloud(updated)
+            }
+        }
     }
 
     private fun consumeVoucherUse(code: String) {

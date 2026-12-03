@@ -8,6 +8,7 @@ import com.example.badmintonbookingapp.model.AppSettings
 import com.example.badmintonbookingapp.model.BookingAddOnOption
 import com.example.badmintonbookingapp.model.BookingDraft
 import com.example.badmintonbookingapp.model.BookingItem
+import com.example.badmintonbookingapp.model.CancelPolicy
 import com.example.badmintonbookingapp.model.CartItem
 import com.example.badmintonbookingapp.model.Court
 import com.example.badmintonbookingapp.model.CourtFilterCriteria
@@ -93,6 +94,9 @@ class BadmiViewModel(
 
     fun cancelBooking(bookingId: String, reason: String): Boolean =
         repository.cancelBooking(bookingId, reason)
+
+    fun getCancelPolicy(bookingId: String): CancelPolicy =
+        repository.getCancelPolicy(bookingId)
 
     fun checkInByCodeOrQr(codeOrQr: String): Result<BookingItem> =
         repository.checkInBookingByCodeOrQr(codeOrQr)

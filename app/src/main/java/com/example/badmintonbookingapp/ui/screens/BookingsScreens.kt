@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.badmintonbookingapp.data.BadmiData
 import com.example.badmintonbookingapp.model.BookingItem
+import com.example.badmintonbookingapp.model.CancelPolicy
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
 import com.example.badmintonbookingapp.util.BadmiLocationHelper
@@ -436,6 +437,16 @@ fun CancelBookingDialog(
         "Lý do khác"
     )
     var selectedReason by remember { mutableStateOf(reasons.first()) }
+    val policy = remember(bookingId) { BadmiData.getCancelPolicy(bookingId) }
+    val policyText = when (policy) {
+        CancelPolicy.FULL_REFUND ->
+            "Lịch còn từ 4 tiếng trở lên trước giờ chơi: được hoàn 100% và giải phóng khung giờ ngay."
+        CancelPolicy.NO_REFUND ->
+            "Lịch còn dưới 4 tiếng trước giờ chơi: vẫn hủy được để nhường sân nhưng KHÔNG được hoàn tiền."
+        CancelPolicy.NOT_ALLOWED ->
+            "Lịch này đã tới giờ chơi hoặc không còn ở trạng thái sắp tới nên không thể hủy."
+    }
+    val policyColor = if (policy == CancelPolicy.FULL_REFUND) BadmiTextSecondary else BadmiDanger
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -450,9 +461,15 @@ fun CancelBookingDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Chính sách hoàn tiền: Hủy trước 4 tiếng được hoàn 100% và giải phóng khung giờ ngay lập tức trên hệ thống.",
+                    text = "Chính sách: hủy trước 4 tiếng được hoàn 100%.",
                     fontSize = 12.sp,
                     color = BadmiTextSecondary
+                )
+                Text(
+                    text = policyText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = policyColor
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -488,6 +505,7 @@ fun CancelBookingDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirmCancel(selectedReason) },
+                enabled = policy != CancelPolicy.NOT_ALLOWED,
                 colors = ButtonDefaults.buttonColors(containerColor = BadmiDanger)
             ) {
                 Text("Xác nhận hủy lịch", color = Color.White)
