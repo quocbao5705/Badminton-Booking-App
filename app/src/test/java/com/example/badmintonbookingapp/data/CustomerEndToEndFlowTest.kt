@@ -242,4 +242,21 @@ class CustomerEndToEndFlowTest {
         assertTrue(locked.isSuccess)
         assertTrue(BadmiRepository.isSlotBooked("court_1", "Sân 01", futureWeekdayKey, "07:00 - 08:00"))
     }
+
+    @Test
+    fun journey06_matchCountdownUsesDateKeyEvenWhenStartEpochStaleAndJoinAtomicWorks() = runBlocking {
+        assertTrue(BadmiData.loginWithGmail("minh.badmi@gmail.com", "123456").isSuccess)
+        val staleMatch = BadmiData.sampleMatches.first().copy(
+            dateKey = futureWeekdayKey,
+            time = "07:00 - 09:00",
+            startEpochMillis = 1000L, // mô phỏng epoch cũ đã qua
+        )
+        val remaining = BadmiRepository.getRemainingSecondsForMatch(staleMatch)
+        assertTrue("Đồng hồ đếm ngược phải dương khi dateKey ở tương lai", remaining > 0)
+
+        // Tham gia kèo match_2 qua joinMatchAtomic với tài khoản cục bộ
+        val joinRes = BadmiData.joinMatchAtomic("match_2")
+        assertTrue(joinRes.isSuccess)
+        assertTrue(BadmiRepository.getMatchById("match_2")?.isJoinedBy(BadmiData.sampleUser.id) == true)
+    }
 }

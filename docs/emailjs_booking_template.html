@@ -1,0 +1,62 @@
+<!--
+  Mẫu Email xác nhận đặt sân BadmiSpot cho EmailJS (dashboard.emailjs.com -> Email Templates)
+  Subject: {{subject}}
+  To Email: {{to_email}}
+-->
+<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;max-width:560px;margin:0 auto;padding:16px 8px;line-height:1.55;">
+  <h2 style="margin:0 0 12px 0;font-size:20px;font-weight:700;color:#2E9E6B;">{{heading}}</h2>
+  <p style="margin:0 0 16px 0;font-size:14px;">
+    Khách <strong>{{customer_name}}</strong> ({{customer_phone}}) đã chuyển khoản thanh toán
+    <strong>{{paid_amount}}</strong> cho lịch đặt sân dưới đây.
+  </p>
+
+  <table style="width:100%;border-collapse:collapse;font-size:14px;margin-bottom:16px;">
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Mã đặt sân</td>
+      <td style="padding:5px 0;font-weight:700;">{{booking_code}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Nội dung CK</td>
+      <td style="padding:5px 0;font-weight:700;">{{transfer_content}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Cụm sân</td>
+      <td style="padding:5px 0;font-weight:700;">{{court_name}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Số sân</td>
+      <td style="padding:5px 0;font-weight:700;">{{court_number}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Địa chỉ</td>
+      <td style="padding:5px 0;font-weight:700;">{{address}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Ngày đặt</td>
+      <td style="padding:5px 0;font-weight:700;">{{booking_date}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Khung giờ</td>
+      <td style="padding:5px 0;font-weight:700;">{{time_slot}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Số giờ</td>
+      <td style="padding:5px 0;font-weight:700;">{{duration_hours}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Phương thức</td>
+      <td style="padding:5px 0;font-weight:700;">{{payment_method}}</td>
+    </tr>
+    <tr>
+      <td style="padding:5px 16px 5px 0;color:#9CA3AF;white-space:nowrap;">Tổng tiền</td>
+      <td style="padding:5px 0;font-weight:700;">{{total_price}}</td>
+    </tr>
+  </table>
+
+  <p style="margin:0 0 12px 0;font-size:13px;">
+    Đối soát trong app ngân hàng theo nội dung CK <strong>{{transfer_content}}</strong>.
+  </p>
+  <p style="margin:0;font-size:12px;color:#9CA3AF;">
+    Email tự động từ ứng dụng BadmiSpot.
+  </p>
+</div>

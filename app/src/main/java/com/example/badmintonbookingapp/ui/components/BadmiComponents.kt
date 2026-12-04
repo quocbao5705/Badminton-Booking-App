@@ -920,7 +920,7 @@ fun BadmiCard(
     val shape = RoundedCornerShape(16.dp)
     val borderColor = if (isSelected) BadmiPrimary else BadmiBorderLight
     val borderWidth = if (isSelected) 1.6.dp else 1.dp
-    val containerColor = if (isSelected) BadmiPrimaryLight.copy(alpha = 0.55f) else BadmiSurface
+    val containerColor = if (isSelected) lerp(BadmiSurface, BadmiPrimaryLight, 0.58f) else BadmiSurface
     val cardModifier = if (onClick != null) {
         modifier
             .fillMaxWidth()

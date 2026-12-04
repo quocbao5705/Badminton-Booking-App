@@ -234,7 +234,7 @@ private fun ManagerSlotMatrixTab(
     val courtNumbers = remember(selectedCourt.totalCourts) {
         (1..selectedCourt.totalCourts.coerceIn(1, 20)).map { "Sân %02d".format(it) }
     }
-    var selectedSubCourt by remember(selectedCourt.id) { mutableStateOf(courtNumbers.first()) }
+    var selectedSubCourt by remember(selectedCourt.id, courtNumbers) { mutableStateOf(courtNumbers.first()) }
     val slots = BadmiData.getTimeSlotsForCourt(selectedCourt, selectedSubCourt, selectedDay.dateKey)
 
     var slotActionTarget by remember { mutableStateOf<TimeSlot?>(null) }
@@ -691,6 +691,14 @@ private fun CameraQrScannerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Đưa mã QR trên điện thoại khách vào khung camera.", fontSize = 12.sp, color = BadmiTextSecondary)
+                val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+                val barcodeScanner = remember { BarcodeScanning.getClient() }
+                DisposableEffect(Unit) {
+                    onDispose {
+                        runCatching { barcodeScanner.close() }
+                        runCatching { cameraExecutor.shutdown() }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -702,8 +710,6 @@ private fun CameraQrScannerDialog(
                         factory = { ctx ->
                             val previewView = PreviewView(ctx)
                             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                            val executor = Executors.newSingleThreadExecutor()
-                            val scanner = BarcodeScanning.getClient()
                             cameraProviderFuture.addListener({
                                 runCatching {
                                     val cameraProvider = cameraProviderFuture.get()
@@ -713,14 +719,14 @@ private fun CameraQrScannerDialog(
                                     val analysis = ImageAnalysis.Builder()
                                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                         .build()
-                                    analysis.setAnalyzer(executor) { imageProxy ->
+                                    analysis.setAnalyzer(cameraExecutor) { imageProxy ->
                                         val mediaImage = imageProxy.image
                                         if (mediaImage != null && !handled) {
                                             val inputImage = InputImage.fromMediaImage(
                                                 mediaImage,
                                                 imageProxy.imageInfo.rotationDegrees
                                             )
-                                            scanner.process(inputImage)
+                                            barcodeScanner.process(inputImage)
                                                 .addOnSuccessListener { barcodes ->
                                                     val raw = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
                                                     if (!raw.isNullOrBlank() && !handled) {
@@ -768,22 +774,27 @@ private fun ManagerBookingsRevenueTab(
     val context = LocalContext.current
     var statusFilter by remember { mutableStateOf("Tất cả") }
     val effectiveFilter = if (isSuperAdmin) selectedCourtFilter else courts.first().id
-    val rawBookings = BadmiData.getFilteredBookings(
-        status = statusFilter,
+    val allScopeBookings = BadmiData.getFilteredBookings(
+        status = "Tất cả",
         includeAllUsers = true,
         courtIdFilter = effectiveFilter
     )
-    val bookings = remember(rawBookings, selectedPeriodDays) {
-        if (selectedPeriodDays <= 0) rawBookings
+    val periodScopedBookings = remember(allScopeBookings, selectedPeriodDays) {
+        if (selectedPeriodDays <= 0) allScopeBookings
         else {
             val todayKey = BadmiDateUtils.todayKey()
             val minMillis = System.currentTimeMillis() - selectedPeriodDays * 86_400_000L
-            rawBookings.filter { bk ->
+            allScopeBookings.filter { bk ->
                 if (selectedPeriodDays == 1) bk.dateKey == todayKey || bk.date.contains("Hôm nay", true)
-                else bk.createdAtMillis == 0L || bk.createdAtMillis >= minMillis
+                else bk.createdAtMillis >= minMillis
             }
         }
     }
+    val bookings = remember(periodScopedBookings, statusFilter) {
+        if (statusFilter == "Tất cả") periodScopedBookings
+        else periodScopedBookings.filter { it.status.equals(statusFilter, ignoreCase = true) }
+    }
+    var cancelConfirmTarget by remember { mutableStateOf<com.example.badmintonbookingapp.model.BookingItem?>(null) }
 
     Column(
         modifier = Modifier
@@ -827,37 +838,45 @@ private fun ManagerBookingsRevenueTab(
             }
         }
 
-        // Biểu đồ Doanh thu & Lấp đầy 7 ngày theo dữ liệu thực
+        // Biểu đồ Doanh thu & Lấp đầy 7 ngày theo dữ liệu thực (khớp với KPI tổng)
         BadmiCard {
-            val activeBookings = bookings.filter { it.status != "Đã hủy" }
-            val totalRev = activeBookings.sumOf { it.totalPrice }
+            val activeBookings = periodScopedBookings.filter { it.status != "Đã hủy" }
+            val nonRefundCanceled = periodScopedBookings.filter { it.paymentStatus == "Không hoàn tiền (hủy sát giờ)" }
+            val totalRev = activeBookings.sumOf { it.totalPrice } + nonRefundCanceled.sumOf { it.paidAmount }
             val dayLabels = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")
-            val dayValues = remember(activeBookings) {
+            val dayValues = remember(periodScopedBookings) {
                 val buckets = IntArray(7)
-                activeBookings.forEach { bk ->
-                    val slotIdx = when {
-                        bk.date.contains("Thứ Hai", true) -> 0
-                        bk.date.contains("Thứ Ba", true) -> 1
-                        bk.date.contains("Thứ Tư", true) -> 2
-                        bk.date.contains("Thứ Năm", true) -> 3
-                        bk.date.contains("Thứ Sáu", true) -> 4
-                        bk.date.contains("Thứ Bảy", true) -> 5
-                        bk.date.contains("Chủ Nhật", true) -> 6
-                        else -> {
-                            val cal = java.util.Calendar.getInstance()
-                            when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
-                                java.util.Calendar.MONDAY -> 0
-                                java.util.Calendar.TUESDAY -> 1
-                                java.util.Calendar.WEDNESDAY -> 2
-                                java.util.Calendar.THURSDAY -> 3
-                                java.util.Calendar.FRIDAY -> 4
-                                java.util.Calendar.SATURDAY -> 5
-                                else -> 6
-                            }
+                val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                val cal = java.util.Calendar.getInstance()
+                val addBookingToBucket: (com.example.badmintonbookingapp.model.BookingItem, Int) -> Unit = { bk, amount ->
+                    val parsedDate = runCatching { if (bk.dateKey.isNotBlank()) sdf.parse(bk.dateKey) else null }.getOrNull()
+                    val slotIdx = if (parsedDate != null) {
+                        cal.time = parsedDate
+                        when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+                            java.util.Calendar.MONDAY -> 0
+                            java.util.Calendar.TUESDAY -> 1
+                            java.util.Calendar.WEDNESDAY -> 2
+                            java.util.Calendar.THURSDAY -> 3
+                            java.util.Calendar.FRIDAY -> 4
+                            java.util.Calendar.SATURDAY -> 5
+                            else -> 6
+                        }
+                    } else {
+                        when {
+                            bk.date.contains("Thứ Hai", true) -> 0
+                            bk.date.contains("Thứ Ba", true) -> 1
+                            bk.date.contains("Thứ Tư", true) -> 2
+                            bk.date.contains("Thứ Năm", true) -> 3
+                            bk.date.contains("Thứ Sáu", true) -> 4
+                            bk.date.contains("Thứ Bảy", true) -> 5
+                            bk.date.contains("Chủ Nhật", true) -> 6
+                            else -> 0
                         }
                     }
-                    buckets[slotIdx] += bk.totalPrice
+                    buckets[slotIdx] += amount
                 }
+                activeBookings.forEach { bk -> addBookingToBucket(bk, bk.totalPrice) }
+                nonRefundCanceled.forEach { bk -> addBookingToBucket(bk, bk.paidAmount) }
                 val maxVal = buckets.maxOrNull()?.coerceAtLeast(1) ?: 1
                 buckets.map { v -> if (v == 0) 0.08f else (v.toFloat() / maxVal.toFloat()).coerceIn(0.16f, 1f) }
             }
@@ -986,10 +1005,7 @@ private fun ManagerBookingsRevenueTab(
                                 }
                                 BadmiCompactOutlinedButton(
                                     text = "Hủy",
-                                    onClick = {
-                                        BadmiData.cancelBooking(bk.id, "Chủ sân hủy & hoàn tiền theo yêu cầu khách", byManager = true)
-                                        Toast.makeText(context, "Đã hủy & nhả sân vé ${bk.bookingCode}", Toast.LENGTH_SHORT).show()
-                                    },
+                                    onClick = { cancelConfirmTarget = bk },
                                     borderColor = BadmiDanger.copy(alpha = 0.4f),
                                     contentColor = BadmiDangerText,
                                     cornerRadius = 11.dp,
@@ -1010,6 +1026,36 @@ private fun ManagerBookingsRevenueTab(
                 }
             }
         }
+    }
+
+    cancelConfirmTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { cancelConfirmTarget = null },
+            title = { Text("Xác nhận hủy vé ${target.bookingCode}", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Thao tác này sẽ hủy lịch sân ${target.courtName} (${target.courtNumber} • ${target.timeSlot}), nhả khung giờ trống và ghi nhận hoàn tiền 100% cho khách ${target.customerName}.",
+                    fontSize = 13.sp,
+                    color = BadmiTextSecondary
+                )
+            },
+            confirmButton = {
+                BadmiCompactButton(
+                    text = "Xác nhận hủy & hoàn tiền",
+                    onClick = {
+                        BadmiData.cancelBooking(target.id, "Chủ sân hủy & hoàn tiền theo yêu cầu khách", byManager = true)
+                        Toast.makeText(context, "Đã hủy & nhả sân vé ${target.bookingCode}", Toast.LENGTH_SHORT).show()
+                        cancelConfirmTarget = null
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelConfirmTarget = null }) {
+                    Text("Giữ lại")
+                }
+            }
+        )
     }
 }
 
@@ -1317,14 +1363,19 @@ private fun ManagerPartnerCourtsConfigTab(
                 }
             },
             confirmButton = {
+                val parsedPrice = priceText.toIntOrNull()
+                val parsedCount = totalCourtsText.toIntOrNull()
+                val isValidCourt = name.isNotBlank() && address.isNotBlank() &&
+                    parsedPrice != null && parsedPrice > 0 &&
+                    parsedCount != null && parsedCount in 1..30
                 BadmiCompactButton(
                     text = "Lưu cấu hình",
-                    enabled = name.isNotBlank() && address.isNotBlank(),
+                    enabled = isValidCourt,
                     onClick = {
-                        val price = priceText.toIntOrNull() ?: 100000
-                        val peak = peakPriceText.toIntOrNull() ?: (price + 20000)
+                        val price = parsedPrice ?: return@BadmiCompactButton
+                        val peak = (peakPriceText.toIntOrNull() ?: (price + 20000)).coerceAtLeast(price)
                         val wkExtra = weekendExtraText.toIntOrNull() ?: 15000
-                        val count = totalCourtsText.toIntOrNull() ?: 6
+                        val count = parsedCount ?: return@BadmiCompactButton
                         val saved = BadmiData.addOrUpdateCourt(
                             courtId = target?.id,
                             name = name,
@@ -1424,11 +1475,12 @@ private fun ManagerPartnerCourtsConfigTab(
                 }
             },
             confirmButton = {
+                val parsedSrvPrice = srvPriceText.toIntOrNull()
                 BadmiCompactButton(
                     text = "Lưu món",
-                    enabled = srvName.isNotBlank(),
+                    enabled = srvName.isNotBlank() && parsedSrvPrice != null && parsedSrvPrice > 0,
                     onClick = {
-                        val price = srvPriceText.toIntOrNull() ?: 30000
+                        val price = parsedSrvPrice ?: return@BadmiCompactButton
                         BadmiData.saveCourtServiceItem(
                             courtId = selectedCourt.id,
                             serviceId = srv?.id,

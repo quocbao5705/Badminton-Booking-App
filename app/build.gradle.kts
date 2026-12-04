@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -6,6 +8,14 @@ plugins {
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun localProp(key: String): String =
+    (localProps.getProperty(key) ?: System.getenv(key) ?: "").trim().replace("\"", "\\\"")
 
 android {
     namespace = "com.example.badmintonbookingapp"
@@ -21,6 +31,12 @@ android {
         versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "EMAILJS_SERVICE_ID", "\"${localProp("EMAILJS_SERVICE_ID")}\"")
+        buildConfigField("String", "EMAILJS_TEMPLATE_ID", "\"${localProp("EMAILJS_TEMPLATE_ID")}\"")
+        buildConfigField("String", "EMAILJS_REMINDER_TEMPLATE_ID", "\"${localProp("EMAILJS_REMINDER_TEMPLATE_ID")}\"")
+        buildConfigField("String", "EMAILJS_PUBLIC_KEY", "\"${localProp("EMAILJS_PUBLIC_KEY")}\"")
+        buildConfigField("String", "EMAILJS_ACCESS_TOKEN", "\"${localProp("EMAILJS_ACCESS_TOKEN")}\"")
     }
 
     buildTypes {

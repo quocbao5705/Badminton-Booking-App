@@ -2,6 +2,7 @@ package com.example.badmintonbookingapp.ui.screens
 
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,8 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -140,7 +145,7 @@ fun PaymentMethodScreen(
                                     BadmiData.confirmDraftBookingAtomic(label, PaymentPurpose.COURT_BOOKING)
                                         .onSuccess { created ->
                                             isProcessing = false
-                                            BadmiShareAndNotifyHelper.showBookingConfirmationNotification(context, created)
+                                            BadmiData.notifyBookingConfirmed(context, created)
                                             onCashBookingConfirmed(created.id)
                                         }
                                         .onFailure { err ->
@@ -174,29 +179,33 @@ fun PaymentMethodScreen(
                         fontWeight = FontWeight.Bold,
                         color = BadmiTextPrimary
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        BadmiChip(
-                            text = "Thanh toán 100% (${formatCurrency(totalAmount)})",
+                        PaymentAmountChoiceTile(
+                            title = "Thanh toán 100%",
+                            amountText = formatCurrency(totalAmount),
+                            subtitle = "Hoàn tất đơn ngay",
                             isSelected = selectedPurpose == PaymentPurpose.COURT_BOOKING,
-                            onClick = { selectedPurpose = PaymentPurpose.COURT_BOOKING }
+                            onClick = { selectedPurpose = PaymentPurpose.COURT_BOOKING },
+                            modifier = Modifier.weight(1f)
                         )
-                        BadmiChip(
-                            text = "Cọc 30% (${formatCurrency(deposit30Amount)})",
+                        PaymentAmountChoiceTile(
+                            title = "Đặt cọc 30%",
+                            amountText = formatCurrency(deposit30Amount),
+                            subtitle = "Giữ chỗ nhanh",
                             isSelected = selectedPurpose == PaymentPurpose.DEPOSIT_30,
-                            onClick = { selectedPurpose = PaymentPurpose.DEPOSIT_30 }
+                            onClick = { selectedPurpose = PaymentPurpose.DEPOSIT_30 },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
 
             Text(
-                text = "Thanh toán điện tử về Chủ sân (Khuyên dùng)",
+                text = "Thanh toán điện tử về Chủ sân",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 color = BadmiTextPrimary
@@ -209,6 +218,7 @@ fun PaymentMethodScreen(
                 } else {
                     "Mã VietQR chuẩn EMVCo Napas quét bằng mọi app Ngân hàng"
                 },
+                badgeText = "Khuyên dùng",
                 icon = Icons.Default.QrCodeScanner,
                 iconTint = BadmiPrimary,
                 isSelected = selectedMethodKey == "qr_bank",
@@ -217,7 +227,7 @@ fun PaymentMethodScreen(
 
             PaymentOptionCard(
                 title = "Ví điện tử MoMo",
-                subtitle = "Liên kết ví MoMo thanh toán 1 chạm",
+                subtitle = "Mở mã MoMo / quét QR thanh toán tức thì",
                 icon = Icons.Default.AccountBalanceWallet,
                 iconTint = Color(0xFFA50064),
                 isSelected = selectedMethodKey == "momo",
@@ -226,7 +236,7 @@ fun PaymentMethodScreen(
 
             PaymentOptionCard(
                 title = "Cổng thanh toán VNPay",
-                subtitle = "Hỗ trợ thẻ ATM & ứng dụng Mobile Banking",
+                subtitle = "Quét VNPAY-QR bằng mọi app Ngân hàng Việt Nam",
                 icon = Icons.Default.CreditCard,
                 iconTint = BadmiBlue,
                 isSelected = selectedMethodKey == "vnpay",
@@ -254,16 +264,72 @@ fun PaymentMethodScreen(
 }
 
 @Composable
+private fun PaymentAmountChoiceTile(
+    title: String,
+    amountText: String,
+    subtitle: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val bgColor = if (isSelected) lerp(BadmiSurface, BadmiPrimaryLight, 0.72f) else BadmiSurfaceVariant
+    val borderColor = if (isSelected) BadmiPrimary else BadmiBorder
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(bgColor, shape)
+            .border(if (isSelected) 1.6.dp else 1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isSelected) BadmiPrimaryText else BadmiTextSecondary
+            )
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = BadmiPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = amountText,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isSelected) BadmiPrimary else BadmiTextPrimary
+        )
+        Text(
+            text = subtitle,
+            fontSize = 10.sp,
+            color = BadmiTextMuted
+        )
+    }
+}
+
+@Composable
 fun PaymentOptionCard(
     title: String,
     subtitle: String,
     icon: ImageVector,
     iconTint: Color,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    badgeText: String? = null,
 ) {
     val (interactionSource, isPressed) = rememberTactilePressState()
-    val scale = tactileScale(isPressed, 0.98f)
+    val scale = tactileScale(isPressed, 0.985f)
     val elev by animateDpAsState(
         targetValue = when {
             isPressed -> 1.dp
@@ -273,6 +339,11 @@ fun PaymentOptionCard(
         label = "payCardElev"
     )
     val shape = RoundedCornerShape(16.dp)
+    // Màu nền đặc hoàn toàn (composite trên BadmiSurface) để bóng đổ không hằn viền xám bên trong
+    val cardBg = if (isSelected) lerp(BadmiSurface, iconTint, 0.08f) else BadmiSurface
+    val borderColor = if (isSelected) iconTint else BadmiBorder
+    val iconBoxBg = lerp(BadmiSurface, iconTint, if (isSelected) 0.16f else 0.10f)
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -280,65 +351,98 @@ fun PaymentOptionCard(
             .shadow(
                 elevation = elev,
                 shape = shape,
-                ambientColor = if (isSelected) BadmiPrimary.copy(alpha = 0.25f) else BadmiTextPrimary.copy(alpha = 0.08f)
+                ambientColor = if (isSelected) iconTint.copy(alpha = 0.22f) else BadmiTextPrimary.copy(alpha = 0.08f),
+                spotColor = if (isSelected) iconTint.copy(alpha = 0.25f) else BadmiTextPrimary.copy(alpha = 0.10f)
             )
             .clip(shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = BadmiPrimary),
+                indication = ripple(color = iconTint),
                 onClick = onClick
             )
             .border(
                 width = if (isSelected) 1.8.dp else 1.dp,
-                color = if (isSelected) BadmiPrimary else BadmiBorder,
+                color = borderColor,
                 shape = shape
             ),
-        color = if (isSelected) BadmiPrimaryLight.copy(alpha = 0.35f) else BadmiSurface,
+        color = cardBg,
         shape = shape
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .background(BadmiSurfaceVariant, RoundedCornerShape(12.dp)),
+                    .size(46.dp)
+                    .background(iconBoxBg, RoundedCornerShape(13.dp))
+                    .border(1.dp, iconTint.copy(alpha = 0.2f), RoundedCornerShape(13.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = BadmiTextPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BadmiTextPrimary
+                    )
+                    if (!badgeText.isNullOrBlank()) {
+                        Surface(
+                            color = lerp(BadmiSurface, iconTint, 0.14f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = iconTint,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = BadmiTextSecondary
+                    color = BadmiTextSecondary,
+                    lineHeight = 15.sp
                 )
             }
 
-            RadioButton(
-                selected = isSelected,
-                onClick = onClick,
-                colors = RadioButtonDefaults.colors(
-                    selectedColor = BadmiPrimary,
-                    unselectedColor = BadmiTextMuted
+            Spacer(modifier = Modifier.width(8.dp))
+
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = "Đã chọn",
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
                 )
-            )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.RadioButtonUnchecked,
+                    contentDescription = "Chưa chọn",
+                    tint = BadmiTextMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }
@@ -353,13 +457,14 @@ fun PaymentQrScreen(
 ) {
     var secondsLeft by remember { mutableIntStateOf(5 * 60 - 1) }
     var isSubmitting by remember { mutableStateOf(false) }
+    var hasConfirmedNavigated by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val user = BadmiData.sampleUser
     val draft = BadmiData.currentBookingDraft
     val court = BadmiData.getCourtById(draft.courtId)
-    if (court == null || draft.selectedSlots.isEmpty()) {
+    if (!hasConfirmedNavigated && (court == null || draft.selectedSlots.isEmpty())) {
         Scaffold(
             topBar = { BadmiTopBar(title = "Thanh toán QR Chủ sân", onBackClick = onBackClick) }
         ) { pad ->
@@ -369,6 +474,7 @@ fun PaymentQrScreen(
         }
         return
     }
+    if (court == null) return
 
     val bankBin = court.bankBin
     val bankName = court.bankName
@@ -429,8 +535,9 @@ fun PaymentQrScreen(
                                 scope.launch {
                                     BadmiData.confirmDraftBookingAtomic(methodLabel, purpose)
                                         .onSuccess { booking ->
+                                            hasConfirmedNavigated = true
                                             isSubmitting = false
-                                            BadmiShareAndNotifyHelper.showBookingConfirmationNotification(context, booking)
+                                            BadmiData.notifyBookingConfirmed(context, booking, refCode)
                                             onBookingConfirmed(booking.id)
                                         }
                                         .onFailure { err ->
@@ -444,27 +551,48 @@ fun PaymentQrScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     BadmiOutlinedButton(
                         text = "Hủy giao dịch",
+                        enabled = !isSubmitting,
                         onClick = onBackClick
                     )
                 }
             }
         }
     ) { innerPadding ->
+        val isMoMo = methodLabel.contains("MoMo", ignoreCase = true)
+        val isVnPay = methodLabel.contains("VNPay", ignoreCase = true)
+        val brandPrimary = when {
+            isMoMo -> Color(0xFFA50064)
+            isVnPay -> Color(0xFF005BAA)
+            else -> BadmiPrimary
+        }
+        val brandSecondary = when {
+            isMoMo -> Color(0xFFD82D8B)
+            isVnPay -> Color(0xFF0077CC)
+            else -> BadmiPrimaryDark
+        }
+        val brandHeaderTitle = when {
+            isMoMo -> "MOMO QR • VÍ ĐIỆN TỬ"
+            isVnPay -> "VNPAY-QR • CỔNG THANH TOÁN"
+            else -> "VIETQR • NAPAS 24/7"
+        }
+        val transferNote = "$refCode ${user.name.uppercase()}"
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(BadmiBackground)
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
                 color = BadmiOrangeLight,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.border(1.dp, BadmiOrange.copy(alpha = 0.25f), RoundedCornerShape(20.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -476,90 +604,249 @@ fun PaymentQrScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Giữ chỗ tạm thời hết hạn sau: $timerText",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
                         color = BadmiOrange
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            BadmiCard(modifier = Modifier.fillMaxWidth(0.95f)) {
+            // Real Fintech Payment Slip Card (VietQR / MoMo / VNPay)
+            val cardShape = RoundedCornerShape(22.dp)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = cardShape,
+                        ambientColor = brandPrimary.copy(alpha = 0.20f),
+                        spotColor = brandPrimary.copy(alpha = 0.24f)
+                    )
+                    .clip(cardShape)
+                    .border(1.dp, BadmiBorderLight, cardShape),
+                color = BadmiSurface,
+                shape = cardShape
+            ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    BadmiBadge(
-                        text = if (purpose == PaymentPurpose.DEPOSIT_30) "ĐẶT CỌC GIỮ SÂN 30% • VIETQR" else "VIETQR NAPAS 24/7 • CRC-16"
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (purpose == PaymentPurpose.DEPOSIT_30) "Số tiền cọc chuyển ngay" else "Số tiền thanh toán 100%",
-                        fontSize = 13.sp,
-                        color = BadmiTextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formatCurrency(amount),
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BadmiPrimary
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    BadmiQrCodeView(
-                        payload = vietQrPayload,
-                        modifier = Modifier.size(210.dp)
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Ngân hàng chủ sân: $bankName",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BadmiTextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    BadmiCompactOutlinedButton(
-                        text = "Sao chép STK: $bankAcc",
-                        leadingIcon = Icons.Default.ContentCopy,
-                        borderColor = BadmiPrimary.copy(alpha = 0.35f),
-                        contentColor = BadmiPrimaryText,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(bankAcc))
-                            Toast.makeText(context, "Đã sao chép STK: $bankAcc", Toast.LENGTH_SHORT).show()
+                    // Branded Top Gradient Strip matching real payment apps
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Brush.horizontalGradient(listOf(brandPrimary, brandSecondary)))
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isMoMo -> Icons.Default.AccountBalanceWallet
+                                        isVnPay -> Icons.Default.CreditCard
+                                        else -> Icons.Default.QrCode2
+                                    },
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = brandHeaderTitle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                            Surface(
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (purpose == PaymentPurpose.DEPOSIT_30) "Cọc 30%" else "Đủ 100%",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Chủ TK: $bankOwner",
-                        fontSize = 12.sp,
-                        color = BadmiTextSecondary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    BadmiCompactOutlinedButton(
-                        text = "Copy ND: $refCode ${user.name.uppercase()}",
-                        leadingIcon = Icons.Default.ContentCopy,
-                        borderColor = BadmiBorder,
-                        contentColor = BadmiTextPrimary,
-                        onClick = {
-                            clipboard.setText(AnnotatedString("$refCode ${user.name.uppercase()}"))
-                            Toast.makeText(context, "Đã sao chép nội dung CK!", Toast.LENGTH_SHORT).show()
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = if (purpose == PaymentPurpose.DEPOSIT_30) "Số tiền cọc giữ sân ngay" else "Số tiền cần thanh toán",
+                            fontSize = 12.sp,
+                            color = BadmiTextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = formatCurrency(amount),
+                            fontSize = 27.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = brandPrimary
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // QR Scanner Viewfinder with crisp L-shaped corner brackets
+                        Box(
+                            modifier = Modifier
+                                .size(232.dp)
+                                .background(Color.White, RoundedCornerShape(18.dp))
+                                .padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BadmiQrCodeView(
+                                payload = vietQrPayload,
+                                moduleColor = if (isMoMo) Color(0xFF3A0023) else Color(0xFF0A2E20),
+                                backgroundColor = Color.White,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cornerLen = 22.dp.toPx()
+                                val strokeW = 3.dp.toPx()
+                                val w = size.width
+                                val h = size.height
+                                // Top-Left
+                                drawLine(brandPrimary, Offset(0f, cornerLen), Offset(0f, 0f), strokeW, StrokeCap.Round)
+                                drawLine(brandPrimary, Offset(0f, 0f), Offset(cornerLen, 0f), strokeW, StrokeCap.Round)
+                                // Top-Right
+                                drawLine(brandPrimary, Offset(w - cornerLen, 0f), Offset(w, 0f), strokeW, StrokeCap.Round)
+                                drawLine(brandPrimary, Offset(w, 0f), Offset(w, cornerLen), strokeW, StrokeCap.Round)
+                                // Bottom-Left
+                                drawLine(brandPrimary, Offset(0f, h - cornerLen), Offset(0f, h), strokeW, StrokeCap.Round)
+                                drawLine(brandPrimary, Offset(0f, h), Offset(cornerLen, h), strokeW, StrokeCap.Round)
+                                // Bottom-Right
+                                drawLine(brandPrimary, Offset(w - cornerLen, h), Offset(w, h), strokeW, StrokeCap.Round)
+                                drawLine(brandPrimary, Offset(w, h), Offset(w, h - cornerLen), strokeW, StrokeCap.Round)
+                            }
                         }
-                    )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BadmiCompactOutlinedButton(
+                                text = "Lưu ảnh QR",
+                                leadingIcon = Icons.Default.Download,
+                                borderColor = brandPrimary.copy(alpha = 0.35f),
+                                contentColor = brandPrimary,
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                onClick = {
+                                    val ok = BadmiShareAndNotifyHelper.saveQrToGallery(context, vietQrPayload, "QR_$refCode")
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Đã lưu ảnh mã QR vào Thư viện ảnh!" else "Không thể lưu ảnh QR lúc này.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            )
+                            BadmiCompactOutlinedButton(
+                                text = "Copy nội dung CK",
+                                leadingIcon = Icons.Default.ContentCopy,
+                                borderColor = BadmiBorder,
+                                contentColor = BadmiTextPrimary,
+                                cornerRadius = 10.dp,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(transferNote))
+                                    Toast.makeText(context, "Đã sao chép: $transferNote", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Structured Bank Transfer Details Box (authentic receipt style)
+                        Surface(
+                            color = BadmiSurfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, BadmiBorderLight, RoundedCornerShape(14.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Ngân hàng", fontSize = 12.sp, color = BadmiTextSecondary)
+                                    Text(bankName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Chủ tài khoản", fontSize = 12.sp, color = BadmiTextSecondary)
+                                    Text(bankOwner, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+                                }
+                                HorizontalDivider(color = BadmiBorder)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text("Số tài khoản", fontSize = 11.sp, color = BadmiTextSecondary)
+                                        Text(bankAcc, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = BadmiTextPrimary)
+                                    }
+                                    BadmiCompactOutlinedButton(
+                                        text = "Sao chép",
+                                        leadingIcon = Icons.Default.ContentCopy,
+                                        borderColor = brandPrimary.copy(alpha = 0.35f),
+                                        contentColor = brandPrimary,
+                                        cornerRadius = 9.dp,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(bankAcc))
+                                            Toast.makeText(context, "Đã sao chép STK: $bankAcc", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Nội dung chuyển khoản", fontSize = 11.sp, color = BadmiTextSecondary)
+                                        Text(transferNote, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = brandPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "Quét mã VietQR bằng mọi app Ngân hàng/MoMo để chuyển khoản về chủ sân. Sau khi chuyển xong, bấm xác nhận để khóa khung giờ trên hệ thống.",
-                fontSize = 12.sp,
+                text = "Quét mã bằng app Ngân hàng hoặc MoMo (hoặc bấm Lưu ảnh QR rồi quét từ Thư viện). Chuyển xong bấm xác nhận bên dưới để giữ sân.",
+                fontSize = 11.5.sp,
                 color = BadmiTextMuted,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 20.dp)
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
@@ -706,19 +993,72 @@ fun BookingSuccessScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         BadmiQrCodeView(
                             payload = booking.qrCode,
-                            modifier = Modifier.size(160.dp)
+                            modifier = Modifier.size(136.dp)
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "Đưa mã ${booking.qrCode} cho lễ tân sân quét check-in",
                             fontSize = 11.sp,
                             color = BadmiTextSecondary
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val emailStatus = BadmiData.lastBookingEmailStatus
+                BadmiCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            tint = BadmiPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Nhắc hẹn tự động trước 1 tiếng",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BadmiTextPrimary
+                            )
+                            Text(
+                                text = "Ứng dụng sẽ gửi thông báo nhắc lịch trên điện thoại trước giờ chơi 60 phút.",
+                                fontSize = 11.sp,
+                                color = BadmiTextSecondary
+                            )
+                        }
+                    }
+                    if (!emailStatus.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = BadmiBorderLight)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MarkEmailRead,
+                                contentDescription = null,
+                                tint = if (emailStatus.startsWith("Đã gửi")) BadmiPrimary else BadmiOrange,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = emailStatus,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = BadmiTextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }

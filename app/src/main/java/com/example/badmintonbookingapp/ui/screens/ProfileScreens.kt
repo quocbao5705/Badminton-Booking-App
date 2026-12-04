@@ -40,6 +40,8 @@ import com.example.badmintonbookingapp.data.BadmiData
 import com.example.badmintonbookingapp.data.BadmiRepository
 import com.example.badmintonbookingapp.ui.components.*
 import com.example.badmintonbookingapp.ui.theme.*
+import com.example.badmintonbookingapp.util.BadmiEmailService
+import com.example.badmintonbookingapp.util.EmailJsConfig
 import kotlinx.coroutines.launch
 
 @Composable
@@ -1355,6 +1357,8 @@ fun SettingsScreen(
     var showTermsDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showEmailJsSheet by remember { mutableStateOf(false) }
+    var emailJsConfigured by remember { mutableStateOf(BadmiEmailService.isConfigured(context)) }
 
     Scaffold(
         topBar = {
@@ -1401,7 +1405,7 @@ fun SettingsScreen(
                 Text("Thông báo & Giao diện", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
                 Spacer(modifier = Modifier.height(10.dp))
                 SettingToggleRow(
-                    title = "Thông báo nhắc giờ ra sân",
+                    title = "Thông báo nhắc giờ ra sân (trước 1 tiếng)",
                     checked = settings.notificationsEnabled,
                     onCheckedChange = { BadmiData.updateSettings(notificationsEnabled = it) }
                 )
@@ -1419,6 +1423,27 @@ fun SettingsScreen(
                     title = "Hiện nút Demo bản đồ màn hình (Debug)",
                     checked = settings.demoInspectorEnabled,
                     onCheckedChange = { BadmiData.updateSettings(demoInspectorEnabled = it) }
+                )
+            }
+
+            BadmiCard {
+                Text("Gửi Email xác nhận đặt sân (EmailJS)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = BadmiTextPrimary)
+                Spacer(modifier = Modifier.height(6.dp))
+                BadmiBadge(
+                    text = if (emailJsConfigured) "Đã cấu hình EmailJS" else "Chưa nhập mã EmailJS",
+                    containerColor = if (emailJsConfigured) BadmiMintSoft else BadmiOrangeLight,
+                    contentColor = if (emailJsConfigured) BadmiTextAccent else BadmiOrange
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Tự động gửi thông tin đặt sân về hộp thư khách hàng ngay khi xác nhận thanh toán.",
+                    fontSize = 12.sp,
+                    color = BadmiTextSecondary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                BadmiOutlinedButton(
+                    text = if (emailJsConfigured) "Chỉnh sửa & Gửi thử EmailJS" else "Cấu hình mã EmailJS ngay",
+                    onClick = { showEmailJsSheet = true }
                 )
             }
 
@@ -1634,6 +1659,147 @@ fun SettingsScreen(
                             }
                         },
                         modifier = Modifier.weight(1.2f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showEmailJsSheet) {
+        val savedCfg = remember { BadmiEmailService.loadConfig(context) }
+        var serviceId by remember { mutableStateOf(savedCfg.serviceId) }
+        var templateId by remember { mutableStateOf(savedCfg.templateId) }
+        var reminderTemplateId by remember { mutableStateOf(savedCfg.reminderTemplateId) }
+        var publicKey by remember { mutableStateOf(savedCfg.publicKey) }
+        var testEmail by remember { mutableStateOf(activeUser.email) }
+        var isSendingTest by remember { mutableStateOf(false) }
+        var statusMessage by remember { mutableStateOf<String?>(null) }
+        var isErrorMsg by remember { mutableStateOf(false) }
+
+        ModalBottomSheet(
+            onDismissRequest = { showEmailJsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = BadmiSurface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Cấu hình EmailJS gửi mail tự động", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = BadmiTextPrimary)
+                Text(
+                    text = "Lấy 3 mã từ dashboard.emailjs.com (Service ID, Template ID, Public Key) và bật 'Allow EmailJS API for non-browser applications' trong Account → Security.",
+                    fontSize = 11.sp,
+                    color = BadmiTextSecondary
+                )
+                OutlinedTextField(
+                    value = serviceId,
+                    onValueChange = { serviceId = it; statusMessage = null },
+                    label = { Text("Service ID (VD: service_xxxxxxx)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = templateId,
+                    onValueChange = { templateId = it; statusMessage = null },
+                    label = { Text("Template ID xác nhận đặt sân") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reminderTemplateId,
+                    onValueChange = { reminderTemplateId = it; statusMessage = null },
+                    label = { Text("Template ID nhắc hẹn 1h (để trống dùng chung)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = publicKey,
+                    onValueChange = { publicKey = it; statusMessage = null },
+                    label = { Text("Public Key (User ID)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = testEmail,
+                    onValueChange = { testEmail = it; statusMessage = null },
+                    label = { Text("Email nhận thử nghiệm") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                statusMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        fontSize = 12.sp,
+                        color = if (isErrorMsg) BadmiDanger else BadmiPrimary,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    BadmiOutlinedButton(
+                        text = if (isSendingTest) "Đang gửi..." else "Gửi thử",
+                        enabled = !isSendingTest,
+                        onClick = {
+                            val cfg = EmailJsConfig(
+                                serviceId = serviceId.trim(),
+                                templateId = templateId.trim(),
+                                reminderTemplateId = reminderTemplateId.trim(),
+                                publicKey = publicKey.trim(),
+                                accessToken = savedCfg.accessToken,
+                            )
+                            BadmiEmailService.saveConfig(context, cfg)
+                            emailJsConfigured = cfg.isConfigured
+                            isSendingTest = true
+                            statusMessage = null
+                            scope.launch {
+                                BadmiEmailService.sendTestEmail(
+                                    context = context,
+                                    recipientEmail = testEmail,
+                                    customerName = activeUser.name,
+                                    customerPhone = activeUser.phone,
+                                ).onSuccess {
+                                    isSendingTest = false
+                                    isErrorMsg = false
+                                    statusMessage = "Đã gửi email thử nghiệm thành công tới $testEmail!"
+                                }.onFailure { err ->
+                                    isSendingTest = false
+                                    isErrorMsg = true
+                                    statusMessage = err.message ?: "Không thể gửi email thử nghiệm."
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(0.95f)
+                    )
+                    BadmiButton(
+                        text = "Lưu cấu hình",
+                        onClick = {
+                            val cfg = EmailJsConfig(
+                                serviceId = serviceId.trim(),
+                                templateId = templateId.trim(),
+                                reminderTemplateId = reminderTemplateId.trim(),
+                                publicKey = publicKey.trim(),
+                                accessToken = savedCfg.accessToken,
+                            )
+                            BadmiEmailService.saveConfig(context, cfg)
+                            emailJsConfigured = cfg.isConfigured
+                            Toast.makeText(context, "Đã lưu cấu hình EmailJS!", Toast.LENGTH_SHORT).show()
+                            showEmailJsSheet = false
+                        },
+                        modifier = Modifier.weight(1.05f)
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))

@@ -52,6 +52,10 @@ object BadmiData {
     val sampleBookings: List<BookingItem> get() = BadmiRepository.bookingsState
     val sampleVouchers: List<VoucherItem> get() = BadmiRepository.vouchersState
     val sampleNotifications: List<NotificationItem> get() = BadmiRepository.getNotifications()
+    val lastBookingEmailStatus: String? get() = BadmiRepository.lastBookingEmailStatusState.value
+
+    fun notifyBookingConfirmed(context: Context, booking: BookingItem, transferContent: String = "") =
+        BadmiRepository.notifyBookingConfirmed(context, booking, transferContent)
 
     fun resetDataToSeed() = BadmiRepository.resetDataToSeed()
     fun refreshUserLocation(context: Context) = BadmiRepository.refreshUserLocation(context)

@@ -414,8 +414,13 @@ fun HomeScreen(
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
+                            val shortDate = when {
+                                upcomingBooking.date.startsWith("Hôm nay", true) -> "Hôm nay"
+                                upcomingBooking.date.startsWith("Ngày mai", true) -> "Ngày mai"
+                                else -> upcomingBooking.date.substringAfter(", ").ifBlank { upcomingBooking.date }
+                            }
                             Text(
-                                text = "Lịch sắp ra sân • ${upcomingBooking.date}",
+                                text = "Lịch sắp ra sân • $shortDate",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = BadmiPrimary,
@@ -431,7 +436,7 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${upcomingBooking.timeSlot} • ${upcomingBooking.courtNumber}",
+                                text = "${upcomingBooking.timeSlot.substringBefore(" (")} • ${upcomingBooking.courtNumber}",
                                 fontSize = 12.sp,
                                 color = BadmiTextSecondary,
                                 maxLines = 1,

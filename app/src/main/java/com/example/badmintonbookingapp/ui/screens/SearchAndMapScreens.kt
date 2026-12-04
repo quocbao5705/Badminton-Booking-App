@@ -1203,7 +1203,7 @@ fun CourtMapScreen(
                 items(filteredCourts, key = { it.id }) { court ->
                     val isSelected = court.id == selectedCourtId
                     val openHours = BadmiData.countOpenHourWindowsToday(court)
-                    Box(modifier = Modifier.width(316.dp)) {
+                    Box(modifier = Modifier.width(336.dp)) {
                         BadmiCard(
                             isSelected = isSelected,
                             onClick = {
@@ -1293,14 +1293,14 @@ fun CourtMapScreen(
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Row(
                                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         BadmiCompactButton(
                                             text = "Đặt sân",
                                             onClick = { onNavigateToBookingSlot(court.id) },
                                             cornerRadius = 10.dp,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
                                         )
                                         BadmiCompactOutlinedButton(
                                             text = "Chỉ đường",
@@ -1315,7 +1315,7 @@ fun CourtMapScreen(
                                             borderColor = BadmiBorder,
                                             contentColor = BadmiPrimaryText,
                                             cornerRadius = 10.dp,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp)
                                         )
                                         BadmiCompactOutlinedButton(
                                             text = "Chi tiết",
@@ -1323,7 +1323,7 @@ fun CourtMapScreen(
                                             borderColor = BadmiBorderLight,
                                             contentColor = BadmiTextSecondary,
                                             cornerRadius = 10.dp,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                                            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 7.dp)
                                         )
                                     }
                                 }

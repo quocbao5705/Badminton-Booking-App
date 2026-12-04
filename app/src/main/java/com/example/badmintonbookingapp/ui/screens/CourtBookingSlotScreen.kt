@@ -492,8 +492,9 @@ fun CourtBookingSlotScreen(
                                                     else -> "${formatCurrency(slot.price)} • ${slot.priceTierLabel}"
                                                 },
                                                 fontSize = 10.sp,
+                                                lineHeight = 13.sp,
                                                 color = if (isSelected) BadmiTextWhite.copy(alpha = 0.9f) else BadmiTextSecondary,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }

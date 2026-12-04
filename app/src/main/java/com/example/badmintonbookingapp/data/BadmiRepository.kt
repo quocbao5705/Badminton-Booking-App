@@ -26,7 +26,10 @@ import com.example.badmintonbookingapp.model.TimeSlot
 import com.example.badmintonbookingapp.model.UserProfile
 import com.example.badmintonbookingapp.model.UserStatsSummary
 import com.example.badmintonbookingapp.model.VoucherItem
+import com.example.badmintonbookingapp.util.BadmiEmailService
 import com.example.badmintonbookingapp.util.BadmiLocationHelper
+import com.example.badmintonbookingapp.util.BadmiShareAndNotifyHelper
+import com.example.badmintonbookingapp.util.BookingReminderScheduler
 import com.example.badmintonbookingapp.util.UserLocationState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -273,6 +276,8 @@ object BadmiRepository {
     val vouchersState = mutableStateListOf<VoucherItem>().apply { addAll(BadmiSeedData.initialVouchers) }
     val notificationsState = mutableStateListOf<NotificationItem>().apply { addAll(BadmiSeedData.initialNotifications) }
     val matchRatingsState = mutableStateListOf<MatchRating>()
+    val lastBookingEmailStatusState = mutableStateOf<String?>(null)
+    private var appContext: Context? = null
 
     private fun normalizedSeedBookings(list: List<BookingItem>): List<BookingItem> {
         val today = BadmiDateUtils.todayKey()
@@ -298,11 +303,24 @@ object BadmiRepository {
             if (m.date.contains("Hôm nay", true) && (m.dateKey.isBlank() || m.dateKey == today)) {
                 val startHour = BadmiDateUtils.parseHourRange(m.time)?.first ?: 18
                 if (nowHour >= startHour) {
-                    m.copy(date = tomorrowOpt.fullLabel, dateKey = tomorrowOpt.dateKey)
+                    m.copy(
+                        date = tomorrowOpt.fullLabel,
+                        dateKey = tomorrowOpt.dateKey,
+                        startEpochMillis = BadmiDateUtils.bookingStartMillis(tomorrowOpt.dateKey, m.time)
+                            ?: BadmiDateUtils.computeEpochMillisForMatch(tomorrowOpt.fullLabel, m.time),
+                    )
                 } else {
-                    m.copy(dateKey = today)
+                    m.copy(
+                        dateKey = today,
+                        startEpochMillis = BadmiDateUtils.bookingStartMillis(today, m.time) ?: m.startEpochMillis,
+                    )
                 }
-            } else m
+            } else {
+                val computed = if (m.dateKey.isNotBlank()) {
+                    BadmiDateUtils.bookingStartMillis(m.dateKey, m.time)
+                } else null
+                if (computed != null) m.copy(startEpochMillis = computed) else m
+            }
         }
     }
 
@@ -344,6 +362,7 @@ object BadmiRepository {
     fun init(context: Context) {
         if (isInitialized) return
         val appCtx = context.applicationContext
+        appContext = appCtx
         val helper = BadmiDatabaseHelper(appCtx)
         dbHelper = helper
         loadAllFromLocalCache(helper)
@@ -979,11 +998,17 @@ object BadmiRepository {
             return Result.failure(IllegalArgumentException("Mật khẩu Chủ sân không chính xác."))
         }
         activePartnerManagerState.value = matched.profile
+        if (BadmiFirebaseService.isAvailable) {
+            attachCloudRealtimeListeners()
+        }
         return Result.success(matched.profile)
     }
 
     fun exitPartnerPortal() {
         activePartnerManagerState.value = null
+        if (BadmiFirebaseService.isAvailable) {
+            attachCloudRealtimeListeners()
+        }
     }
 
     fun getEffectivePartnerManager(): UserProfile? =
@@ -1697,15 +1722,66 @@ object BadmiRepository {
         }
 
         val bookingsWithSlots = buildDraftBookingsList(draft, paymentMethod, purpose)
-        if (BadmiFirebaseService.isAvailable && draft.selectedSlots.isNotEmpty()) {
+        val fbUid = BadmiFirebaseService.getCurrentFirebaseUser()?.uid
+        if (BadmiFirebaseService.isAvailable &&
+            draft.selectedSlots.isNotEmpty() &&
+            fbUid != null &&
+            bookingsWithSlots.all { it.first.userId == fbUid }
+        ) {
             val cloudRes = BadmiFirebaseService.createBookingsAtomic(bookingsWithSlots)
             if (cloudRes.isFailure) return cloudRes.map { it.first() }
         }
 
-        bookingsWithSlots.forEach { (bk, slots) -> commitBookingLocally(bk, slots) }
+        bookingsWithSlots.forEach { (bk, slots) ->
+            commitBookingLocally(bk, slots)
+            appContext?.let { ctx ->
+                BookingReminderScheduler.scheduleOneHourReminder(ctx, bk, userProfileState.value.email)
+            }
+        }
         draft.voucherCode?.let { consumeVoucherUse(it) }
         bookingDraftState.value = BookingDraft()
         return Result.success(bookingsWithSlots.first().first)
+    }
+
+    /**
+     * Gọi ngay sau khi khách đặt sân thành công:
+     * 1. Hiện thông báo xác nhận trên thiết bị (nếu bật thông báo).
+     * 2. Lên lịch thông báo nhắc hẹn trước 1 tiếng (cả Push Notification + Email nhắc hẹn).
+     * 3. Gửi Email xác nhận đơn đặt sân qua EmailJS chạy nền không chặn UI.
+     */
+    fun notifyBookingConfirmed(
+        context: Context,
+        booking: BookingItem,
+        transferContent: String = "",
+    ) {
+        val appCtx = context.applicationContext
+        val recipientEmail = userProfileState.value.email.trim()
+        if (appSettingsState.value.notificationsEnabled) {
+            BadmiShareAndNotifyHelper.showBookingConfirmationNotification(appCtx, booking)
+        }
+        BookingReminderScheduler.scheduleOneHourReminder(appCtx, booking, recipientEmail)
+
+        if (!BadmiEmailService.isValidEmail(recipientEmail) || !BadmiEmailService.isConfigured(appCtx)) {
+            lastBookingEmailStatusState.value = null
+            return
+        }
+
+        lastBookingEmailStatusState.value = "Đang gửi email xác nhận tới $recipientEmail..."
+        repoScope.launch {
+            BadmiEmailService.sendBookingConfirmationEmail(appCtx, booking, recipientEmail, transferContent)
+                .onSuccess {
+                    lastBookingEmailStatusState.value = "Đã gửi email xác nhận đặt sân tới $recipientEmail"
+                    addNotification(
+                        title = "Đã gửi email xác nhận (${booking.bookingCode})",
+                        message = "Thông tin vé sân ${booking.courtName} đã được gửi tới $recipientEmail.",
+                        category = "Lịch đặt",
+                        targetUserId = booking.userId,
+                    )
+                }
+                .onFailure { err ->
+                    lastBookingEmailStatusState.value = "Gửi email chưa thành công: ${err.message ?: "Lỗi kết nối"}"
+                }
+        }
     }
 
     fun confirmDraftBooking(
@@ -1738,6 +1814,28 @@ object BadmiRepository {
         val weeks = draft.repeatWeeks.coerceAtLeast(1)
         val perSessionGross = draft.rawAmount + draft.addOnAmount
 
+        val isCounterPay = paymentMethod.contains("quầy", true) || paymentMethod.contains("tiền mặt", true)
+        val sessionTotals = (0 until weeks).map { w ->
+            val discountForThis = if (w == 0) draft.discountAmount else 0
+            (perSessionGross - discountForThis).coerceAtLeast(0)
+        }
+        val paidAmounts = when {
+            isCounterPay -> List(weeks) { 0 }
+            purpose == PaymentPurpose.DEPOSIT_30 -> {
+                var remainingDeposit = draft.depositAmount
+                sessionTotals.mapIndexed { idx, sTotal ->
+                    if (sTotal <= 0 || remainingDeposit <= 0) 0
+                    else if (idx == weeks - 1) remainingDeposit.coerceAtMost(sTotal)
+                    else {
+                        val share = ((sTotal * 30) / 100).coerceAtMost(remainingDeposit).coerceAtMost(sTotal)
+                        remainingDeposit -= share
+                        share
+                    }
+                }
+            }
+            else -> sessionTotals
+        }
+
         return (0 until weeks).map { w ->
             val (wkDateKey, wkLabel) = if (w == 0) {
                 draft.dateKey to draft.dateLabel.ifBlank { draft.dateKey }
@@ -1745,12 +1843,8 @@ object BadmiRepository {
                 BadmiDateUtils.addDaysToDateKey(draft.dateKey, w * 7)
             }
             val discountForThis = if (w == 0) draft.discountAmount else 0
-            val sessionTotal = (perSessionGross - discountForThis).coerceAtLeast(0)
-            val paidNow = when {
-                paymentMethod.contains("quầy", true) || paymentMethod.contains("tiền mặt", true) -> 0
-                purpose == PaymentPurpose.DEPOSIT_30 -> if (sessionTotal > 0) ((sessionTotal * 30) / 100).coerceAtLeast(10000).coerceAtMost(sessionTotal) else 0
-                else -> sessionTotal
-            }
+            val sessionTotal = sessionTotals[w]
+            val paidNow = paidAmounts[w]
             val notePrefix = if (weeks > 1) "[Lịch cố định tuần ${w + 1}/$weeks] " else ""
             val item = buildBookingItem(
                 courtId = draft.courtId,
@@ -2065,6 +2159,12 @@ object BadmiRepository {
         if (BadmiFirebaseService.isAvailable) {
             BadmiFirebaseService.rescheduleBookingInCloud(updated, oldKeys, sortedNew)
         }
+        appContext?.let { ctx ->
+            BookingReminderScheduler.cancelReminder(ctx, updated.id)
+            val ownerEmail = usersState.find { it.profile.id == updated.userId }?.profile?.email
+                ?: userProfileState.value.email
+            BookingReminderScheduler.scheduleOneHourReminder(ctx, updated, ownerEmail)
+        }
 
         addNotification(
             title = "Đã đổi lịch đặt sân (${updated.bookingCode})",
@@ -2123,11 +2223,19 @@ object BadmiRepository {
                 }
 
                 // Thưởng uy tín đúng hẹn cho người chơi khi check-in thực tế
-                val targetUser = usersState.find { it.profile.id == item.userId }?.profile
-                if (targetUser != null) {
+                val uIdx = usersState.indexOfFirst { it.profile.id == item.userId }
+                if (uIdx != -1) {
+                    val targetUser = usersState[uIdx].profile
                     val boosted = targetUser.copy(punctualityRate = (targetUser.punctualityRate + 1).coerceAtMost(100))
-                    if (boosted.id == userProfileState.value.id) persistCurrentUser(boosted)
-                    else dbHelper?.saveUser(boosted, usersState.first { it.profile.id == boosted.id }.password)
+                    if (boosted.id == userProfileState.value.id) {
+                        persistCurrentUser(boosted)
+                    } else {
+                        usersState[uIdx] = usersState[uIdx].copy(profile = boosted)
+                        dbHelper?.saveUser(boosted, usersState[uIdx].password)
+                        if (BadmiFirebaseService.isAvailable) {
+                            BadmiFirebaseService.saveUserProfile(boosted)
+                        }
+                    }
                 }
 
                 addNotification(
@@ -2153,12 +2261,15 @@ object BadmiRepository {
                 it.id.equals(query, ignoreCase = true)
         } ?: return Result.failure(IllegalArgumentException("Không tìm thấy vé nào khớp với mã '$query'."))
 
-        // Khóa chặt phân quyền: Chủ sân nào chỉ check-in được vé của đúng sân mình
+        // Khóa chặt phân quyền: Chủ sân nào chỉ check-in được vé của đúng sân mình quản lý
         val manager = getEffectivePartnerManager()
-        if (manager != null && !manager.isSuperAdmin && target.courtId != manager.managedCourtId) {
-            return Result.failure(
-                IllegalStateException("Vé ${target.bookingCode} thuộc cụm sân ${target.courtName}. Bạn chỉ có quyền check-in tại sân của mình.")
-            )
+        if (manager != null && !manager.isSuperAdmin) {
+            val allowedCourts = getManagedCourtsForCurrentManager()
+            if (allowedCourts.none { it.id == target.courtId }) {
+                return Result.failure(
+                    IllegalStateException("Vé ${target.bookingCode} thuộc cụm sân ${target.courtName}. Bạn chỉ có quyền check-in tại sân của mình.")
+                )
+            }
         }
 
         if (target.status == "Đã hủy") {
@@ -2216,6 +2327,28 @@ object BadmiRepository {
                     val u = userProfileState.value
                     persistCurrentUser(u.copy(punctualityRate = (u.punctualityRate - 2).coerceAtLeast(50)))
                 }
+                // Hoàn lại giờ chơi & điểm tích lũy đã cộng tạm lúc đặt đơn để tránh trục lợi đổi voucher
+                val ownerIdx = usersState.indexOfFirst { it.profile.id == item.userId }
+                if (ownerIdx != -1) {
+                    val baseProfile = if (item.userId == userProfileState.value.id) {
+                        userProfileState.value
+                    } else {
+                        usersState[ownerIdx].profile
+                    }
+                    val rolledBack = baseProfile.copy(
+                        hoursPlayed = (baseProfile.hoursPlayed - item.durationHours).coerceAtLeast(0),
+                        loyaltyPoints = (baseProfile.loyaltyPoints - item.durationHours * 10).coerceAtLeast(0),
+                    )
+                    if (rolledBack.id == userProfileState.value.id) {
+                        persistCurrentUser(rolledBack)
+                    } else {
+                        usersState[ownerIdx] = usersState[ownerIdx].copy(profile = rolledBack)
+                        dbHelper?.saveUser(rolledBack, usersState[ownerIdx].password)
+                        if (BadmiFirebaseService.isAvailable) {
+                            BadmiFirebaseService.saveUserProfile(rolledBack)
+                        }
+                    }
+                }
                 val updated = item.copy(
                     status = "Đã hủy",
                     paymentStatus = refundStatus,
@@ -2230,6 +2363,9 @@ object BadmiRepository {
                 )
                 dbHelper?.deleteBookedSlotsForBooking(bookingId)
                 slotLocksState.value = slotLocksState.value.filterValues { it.bookingId != bookingId }
+                appContext?.let { ctx ->
+                    BookingReminderScheduler.cancelReminder(ctx, bookingId)
+                }
 
                 // Gỡ nhãn "Đã đặt sân" ở phòng ghép kèo liên kết với vé vừa hủy
                 matchesState.forEachIndexed { mIdx, m ->
@@ -2289,10 +2425,13 @@ object BadmiRepository {
     }
 
     fun getRemainingSecondsForMatch(match: MatchItem): Int {
-        val targetMillis = if (match.startEpochMillis > 0L) {
-            match.startEpochMillis
-        } else {
-            BadmiDateUtils.computeEpochMillisForMatch(match.date, match.time)
+        val targetMillis = when {
+            match.dateKey.isNotBlank() ->
+                BadmiDateUtils.bookingStartMillis(match.dateKey, match.time)
+                    ?: match.startEpochMillis.takeIf { it > 0L }
+                    ?: BadmiDateUtils.computeEpochMillisForMatch(match.date, match.time)
+            match.startEpochMillis > System.currentTimeMillis() -> match.startEpochMillis
+            else -> BadmiDateUtils.computeEpochMillisForMatch(match.date, match.time)
         }
         return ((targetMillis - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
     }
@@ -2475,14 +2614,20 @@ object BadmiRepository {
                 return Result.failure(IllegalStateException("Bạn đang tham gia kèo '${conflict.title}' (${conflict.time}) bị trùng khung giờ."))
             }
         }
-        if (BadmiFirebaseService.isAvailable) {
+        val fbUid = BadmiFirebaseService.getCurrentFirebaseUser()?.uid
+        if (BadmiFirebaseService.isAvailable && fbUid != null && user.id == fbUid) {
             val member = toMemberInfo(user, isHost = false)
             val res = BadmiFirebaseService.joinMatchAtomic(matchId, member)
-            return res.map { updated ->
+            if (res.isSuccess) {
+                val updated = res.getOrThrow()
                 val idx = matchesState.indexOfFirst { it.id == matchId }
                 if (idx != -1) matchesState[idx] = updated
                 dbHelper?.saveMatch(updated)
-                true
+                return Result.success(true)
+            }
+            val msg = res.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("đủ người", true) || msg.contains("bị hủy", true)) {
+                return Result.failure(res.exceptionOrNull()!!)
             }
         }
         val ok = joinMatch(matchId)
@@ -3003,7 +3148,7 @@ object BadmiRepository {
     ): List<BookingItem> {
         if (!includeAllUsers && !isLoggedIn()) return emptyList()
         val currentUser = userProfileState.value
-        val showAll = includeAllUsers || currentUser.isManager
+        val showAll = includeAllUsers || currentUser.isSuperAdmin
         return bookingsState.filter { booking ->
             val matchesOwner = showAll || booking.userId == currentUser.id
             val matchesCourt = courtIdFilter == "ALL" || booking.courtId == courtIdFilter

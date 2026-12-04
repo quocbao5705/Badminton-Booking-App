@@ -318,7 +318,12 @@ fun BookingDetailQrScreen(
         }
     ) { innerPadding ->
         if (booking == null) {
-            EmptyStateView("Không tìm thấy lịch đặt", "Lịch hẹn này không tồn tại.")
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                EmptyStateView(
+                    title = "Không tìm thấy lịch đặt",
+                    subtitle = "Lịch hẹn này không tồn tại."
+                )
+            }
             return@Scaffold
         }
 
@@ -495,9 +500,13 @@ fun BookingDetailQrScreen(
 
             if (booking.status == "Sắp tới") {
                 val canCancel = BadmiData.getCancelPolicy(booking.id) != CancelPolicy.NOT_ALLOWED
-                val managerProfile = BadmiData.activePartnerManager
-                val canManagerCheckIn = (BadmiData.isPartnerModeActive && (managerProfile?.isSuperAdmin == true || managerProfile?.managedCourtId == booking.courtId)) ||
-                    BadmiData.sampleUser.isManager
+                val managerProfile = BadmiData.activePartnerManager ?: BadmiData.sampleUser.takeIf { it.isManager }
+                val managedCourtIds = BadmiData.getManagedCourtsForCurrentManager().map { it.id }
+                val canManagerCheckIn = managerProfile != null && (
+                    managerProfile.isSuperAdmin ||
+                        managerProfile.managedCourtId == booking.courtId ||
+                        booking.courtId in managedCourtIds
+                    )
 
                 if (canReschedule) {
                     Spacer(modifier = Modifier.height(10.dp))

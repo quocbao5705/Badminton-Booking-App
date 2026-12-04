@@ -437,6 +437,10 @@ object BadmiFirebaseService {
         bookingsWithSlots: List<Pair<BookingItem, List<String>>>,
     ): Result<List<BookingItem>> {
         val db = firestore ?: return Result.success(bookingsWithSlots.map { it.first })
+        val fbUid = auth?.currentUser?.uid
+        if (fbUid == null || bookingsWithSlots.any { it.first.userId != fbUid }) {
+            return Result.success(bookingsWithSlots.map { it.first })
+        }
         return try {
             db.runTransaction { tx ->
                 val allSlotChecks = bookingsWithSlots.flatMap { (bk, slots) ->
@@ -479,6 +483,15 @@ object BadmiFirebaseService {
                 }
             }.await()
             Result.success(bookingsWithSlots.map { it.first })
+        } catch (e: com.google.firebase.firestore.FirebaseFirestoreException) {
+            if (e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE ||
+                e.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            ) {
+                Result.success(bookingsWithSlots.map { it.first })
+            } else {
+                Result.failure(IllegalStateException(e.message ?: "Không thể giữ khung giờ lúc này. Vui lòng thử lại."))
+            }
         } catch (e: Exception) {
             Result.failure(IllegalStateException(e.message ?: "Không thể giữ khung giờ lúc này. Vui lòng thử lại."))
         }
@@ -534,30 +547,40 @@ object BadmiFirebaseService {
         val oldSet = oldSlotKeys.toSet()
         val newKeySet = newSlotPairs.map { it.first }.toSet()
 
-        val batch = db.batch()
-        // Only delete slots that are no longer held and create truly new slots
-        // (avoids triggering a booked_slots update on self-overlapping reschedules)
-        oldSlotKeys.filterNot { it in newKeySet }.forEach { oldKey ->
-            batch.delete(db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(oldKey)))
-        }
-        newSlotPairs.filterNot { it.first in oldSet }.forEach { (slotKey, slotTime) ->
-            batch.set(
-                db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(slotKey)),
-                hashMapOf(
-                    "slotKey" to slotKey,
-                    "courtId" to updatedBooking.courtId,
-                    "courtNumber" to updatedBooking.courtNumber,
-                    "dateKey" to updatedBooking.dateKey,
-                    "timeSlot" to slotTime,
-                    "bookingId" to updatedBooking.id,
-                    "userId" to updatedBooking.userId,
-                    "lockType" to SlotLockType.BOOKING.code,
-                    "lockNote" to "${updatedBooking.customerName} (${updatedBooking.bookingCode})",
+        val newSlotsToAcquire = newSlotPairs.filterNot { it.first in oldSet }
+        val slotsToRelease = oldSlotKeys.filterNot { it in newKeySet }
+
+        db.runTransaction { tx ->
+            val newRefs = newSlotsToAcquire.map { (slotKey, slotTime) ->
+                val ref = db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(slotKey))
+                val snap = tx.get(ref)
+                if (snap.exists()) {
+                    throw IllegalStateException("Khung giờ $slotTime vừa có người khác đặt trước!")
+                }
+                Triple(ref, slotKey, slotTime)
+            }
+            slotsToRelease.forEach { oldKey ->
+                tx.delete(db.collection(COL_BOOKED_SLOTS).document(sanitizeDocId(oldKey)))
+            }
+            newRefs.forEach { (ref, slotKey, slotTime) ->
+                tx.set(
+                    ref,
+                    hashMapOf(
+                        "slotKey" to slotKey,
+                        "courtId" to updatedBooking.courtId,
+                        "courtNumber" to updatedBooking.courtNumber,
+                        "dateKey" to updatedBooking.dateKey,
+                        "timeSlot" to slotTime,
+                        "bookingId" to updatedBooking.id,
+                        "userId" to updatedBooking.userId,
+                        "lockType" to SlotLockType.BOOKING.code,
+                        "lockNote" to "${updatedBooking.customerName} (${updatedBooking.bookingCode})",
+                    )
                 )
-            )
+            }
+            tx.set(db.collection(COL_BOOKINGS).document(updatedBooking.id), bookingToMap(updatedBooking), SetOptions.merge())
+            null
         }
-        batch.set(db.collection(COL_BOOKINGS).document(updatedBooking.id), bookingToMap(updatedBooking), SetOptions.merge())
-        batch.commit()
     }
 
     fun updateBookingInCloud(booking: BookingItem, releaseSlots: Boolean = false) {

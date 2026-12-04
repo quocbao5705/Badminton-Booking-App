@@ -3,6 +3,7 @@ package com.example.badmintonbookingapp.util
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.badmintonbookingapp.MainActivity
 import com.example.badmintonbookingapp.R
 import com.example.badmintonbookingapp.model.BookingItem
 import com.example.badmintonbookingapp.model.MatchItem
@@ -26,6 +28,7 @@ import java.io.FileOutputStream
 
 object BadmiShareAndNotifyHelper {
     private const val CHANNEL_ID = "badmispot_reminders"
+    private const val CHANNEL_REMINDER_ID = "badmispot_reminders_1h"
 
     fun shareMatchInvite(context: Context, match: MatchItem, lat: Double?, lng: Double?) {
         val mapLink = if (lat != null && lng != null) {
@@ -135,6 +138,14 @@ object BadmiShareAndNotifyHelper {
                 }
                 nm.createNotificationChannel(channel)
             }
+            val openAppIntent = PendingIntent.getActivity(
+                context,
+                booking.bookingCode.hashCode(),
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val notif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Đặt sân thành công (${booking.bookingCode})")
@@ -144,9 +155,53 @@ object BadmiShareAndNotifyHelper {
                         "Lịch tại ${booking.courtName} (${booking.courtNumber}) vào ${booking.date} ${booking.timeSlot} đã được giữ. Nhớ mang vợt & mở mã QR ${booking.qrCode} trước giờ chơi 15 phút."
                     )
                 )
+                .setContentIntent(openAppIntent)
                 .setAutoCancel(true)
                 .build()
             nm.notify(booking.bookingCode.hashCode(), notif)
+        }
+    }
+
+    fun showOneHourReminderNotification(context: Context, booking: BookingItem) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_REMINDER_ID,
+                    "Nhắc giờ ra sân trước 1 tiếng",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Thông báo nhắc giờ ra sân trên điện thoại trước giờ chơi 60 phút"
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val openAppIntent = PendingIntent.getActivity(
+                context,
+                ("rem_${booking.bookingCode}").hashCode(),
+                Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(context, CHANNEL_REMINDER_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentTitle("Sắp tới giờ ra sân sau 1 tiếng! (${booking.bookingCode})")
+                .setContentText("${booking.courtName} • ${booking.courtNumber} • ${booking.timeSlot}")
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        "Còn 1 tiếng nữa tới lịch đánh tại ${booking.courtName} (${booking.courtNumber}) lúc ${booking.timeSlot}. Địa chỉ: ${booking.address}. Chuẩn bị vợt và mã QR ${booking.qrCode} để check-in nhé!"
+                    )
+                )
+                .setContentIntent(openAppIntent)
+                .setAutoCancel(true)
+                .build()
+            nm.notify(("rem_${booking.bookingCode}").hashCode(), notif)
         }
     }
 }
