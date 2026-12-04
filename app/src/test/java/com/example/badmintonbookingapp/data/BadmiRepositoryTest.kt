@@ -20,6 +20,7 @@ class BadmiRepositoryTest {
 
     @Before
     fun setUp() {
+        BadmiEmailService.transport = { _, _ -> true } // không gửi mail thật khi chạy test
         BadmiData.resetDataToSeed()
     }
 

@@ -1913,9 +1913,25 @@ object BadmiRepository {
                 category = "Lịch đặt",
                 targetUserId = item.userId,
             )
+            if (updated.paymentStatus != item.paymentStatus) sendPaymentConfirmedEmails(updated)
             return true
         }
         return false
+    }
+
+    /**
+     * Sau khi chủ sân bấm "Duyệt CK": gửi mail "đã được thanh toán" cho chủ sân
+     * và mail "thanh toán thành công" (số sân, số giờ, ngày) cho khách. Chạy nền, lỗi mail không chặn việc duyệt.
+     */
+    private fun sendPaymentConfirmedEmails(booking: BookingItem) {
+        val managerEmail = BadmiEmailService.configuredManagerEmail.ifBlank { userProfileState.value.email }
+        val customerEmail = usersState.find { it.profile.id == booking.userId }?.profile?.email.orEmpty()
+        val managerMail = BadmiEmailService.managerPaidEmail(booking)
+        val customerMail = BadmiEmailService.customerPaidEmail(booking)
+        repoScope.launch {
+            BadmiEmailService.send(managerEmail, managerMail)
+            BadmiEmailService.send(customerEmail, customerMail)
+        }
     }
 
     fun completeBooking(bookingId: String): Boolean {

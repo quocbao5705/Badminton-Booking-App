@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -6,6 +8,14 @@ plugins {
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
+
+// EmailJS keys + manager email are read from local.properties (never committed).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.reader(Charsets.UTF_8).use { load(it) }
+}
+fun localProp(key: String): String =
+    "\"" + localProps.getProperty(key, "").trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
     namespace = "com.example.badmintonbookingapp"
@@ -21,6 +31,13 @@ android {
         versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Payment-confirmation emails (EmailJS), see BadmiEmailService.
+        buildConfigField("String", "EMAILJS_SERVICE_ID", localProp("emailjs.serviceId"))
+        buildConfigField("String", "EMAILJS_TEMPLATE_ID", localProp("emailjs.templateId"))
+        buildConfigField("String", "EMAILJS_PUBLIC_KEY", localProp("emailjs.publicKey"))
+        buildConfigField("String", "EMAILJS_PRIVATE_KEY", localProp("emailjs.privateKey"))
+        buildConfigField("String", "MANAGER_EMAIL", localProp("badmi.managerEmail"))
     }
 
     buildTypes {
