@@ -637,9 +637,21 @@ fun CourtMapScreen(
         mutableStateOf(allCourts.minByOrNull { it.distanceKm }?.id ?: allCourts.first().id)
     }
     var gpsProviderEnabled by remember { mutableStateOf(isSystemLocationEnabled(context)) }
+    var shouldAnimateToFreshGps by remember { mutableStateOf(false) }
     var hasLocationPermission by remember { mutableStateOf(BadmiLocationHelper.hasLocationPermission(context)) }
     var routeSummary by remember { mutableStateOf<OsrmRouteResult?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
+    LaunchedEffect(userLoc.latitude, userLoc.longitude) {
+        if (shouldAnimateToFreshGps) {
+            shouldAnimateToFreshGps = false
+            mapLibreMap?.animateCamera(
+                CameraUpdateFactory.newLatLngZoom(
+                    LatLng(userLoc.latitude, userLoc.longitude),
+                    14.2
+                )
+            )
+        }
+    }
     var mapStyleLoaded by remember { mutableStateOf(false) }
     val carouselState = rememberLazyListState()
 
@@ -822,6 +834,7 @@ fun CourtMapScreen(
                             onClick = {
                                 gpsProviderEnabled = isSystemLocationEnabled(context)
                                 if (BadmiLocationHelper.hasLocationPermission(context)) {
+                                    shouldAnimateToFreshGps = true
                                     BadmiData.refreshUserLocation(context)
                                     mapLibreMap?.animateCamera(
                                         CameraUpdateFactory.newLatLngZoom(
@@ -1165,6 +1178,7 @@ fun CourtMapScreen(
                 onClick = {
                     gpsProviderEnabled = isSystemLocationEnabled(context)
                     if (BadmiLocationHelper.hasLocationPermission(context)) {
+                        shouldAnimateToFreshGps = true
                         BadmiData.refreshUserLocation(context)
                         mapLibreMap?.animateCamera(
                             CameraUpdateFactory.newLatLngZoom(

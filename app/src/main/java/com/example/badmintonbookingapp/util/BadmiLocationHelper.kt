@@ -82,7 +82,7 @@ object BadmiLocationHelper {
         }
 
         val tokenSource = CancellationTokenSource()
-        fusedClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, tokenSource.token)
+        fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, tokenSource.token)
             .addOnSuccessListener { location ->
                 if (location != null) {
                     val distFromHcm = calculateDistanceKm(location.latitude, location.longitude, DEFAULT_LAT, DEFAULT_LNG)
