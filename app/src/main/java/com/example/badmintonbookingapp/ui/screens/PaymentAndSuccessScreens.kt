@@ -318,6 +318,7 @@ private fun PaymentAmountChoiceTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PaymentOptionCard(
     title: String,
@@ -392,9 +393,10 @@ fun PaymentOptionCard(
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = title,
@@ -412,6 +414,8 @@ fun PaymentOptionCard(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = iconTint,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
